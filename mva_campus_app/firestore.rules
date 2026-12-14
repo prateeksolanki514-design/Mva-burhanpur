@@ -1,0 +1,394 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Hardened Global Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email.lower() == 'prateeksolanki514@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'role', 'schoolId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && isOptString(data, 'photoUrl', 500)
+        && data.role in ['ADMIN', 'MEMBER']
+        && isOptString(data, 'schoolId', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'address', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isOptString(data, 'phone', 40)
+        && isOptString(data, 'address', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminEntry(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCloudStudent(data) {
+      return data.keys().hasAll(['ownerId', 'schoolId', 'fullName', 'className', 'rollNumber', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'schoolId', 'admissionNumber', 'fullName', 'className', 'rollNumber',
+          'gender', 'dob', 'fatherName', 'motherName', 'guardianPhone',
+          'tcNumber', 'tcStatus', 'previousSchool',
+          'city', 'state', 'pinCode', 'address',
+          'studentMode', 'apaarId', 'penNumber', 'samagraId',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.schoolId is string && data.schoolId.size() >= 3 && data.schoolId.size() <= 40 && data.schoolId.matches('^[A-Za-z0-9_\\-]+$')
+        && isOptString(data, 'admissionNumber', 40)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 60
+        && data.rollNumber is int && data.rollNumber >= 1 && data.rollNumber <= 100000
+        && (!('gender' in data) || data.gender in ['Male', 'Female', 'Other'])
+        && isOptString(data, 'dob', 20)
+        && isOptString(data, 'fatherName', 120)
+        && isOptString(data, 'motherName', 120)
+        && isOptString(data, 'guardianPhone', 30)
+        && isOptString(data, 'tcNumber', 60)
+        && isOptString(data, 'tcStatus', 60)
+        && isOptString(data, 'previousSchool', 160)
+        && isOptString(data, 'city', 80)
+        && isOptString(data, 'state', 80)
+        && isOptString(data, 'pinCode', 16)
+        && isOptString(data, 'address', 300)
+        && (!('studentMode' in data) || data.studentMode in ['Day Scholar', 'Hostel Boarder'])
+        && isOptString(data, 'apaarId', 40)
+        && isOptString(data, 'penNumber', 40)
+        && isOptString(data, 'samagraId', 40)
+        && data.status in ['ACTIVE', 'TC_ISSUED', 'ARCHIVED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudFee(data) {
+      return data.keys().hasAll(['ownerId', 'studentSchoolId', 'studentName', 'title', 'category', 'amount', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'studentSchoolId', 'studentName', 'className', 'title', 'category',
+          'amount', 'dueDate', 'status', 'receiptNumber', 'utrRef', 'paymentMethod',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.studentSchoolId is string && data.studentSchoolId.size() >= 3 && data.studentSchoolId.size() <= 40 && data.studentSchoolId.matches('^[A-Za-z0-9_\\-]+$')
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && isOptString(data, 'className', 60)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.category in ['Tuition', 'Lab', 'Transport', 'Annual', 'Hostel']
+        && (data.amount is int || data.amount is float) && data.amount >= 0 && data.amount <= 10000000
+        && isOptString(data, 'dueDate', 20)
+        && data.status in ['Pending', 'Pending Verification', 'Paid', 'Overdue']
+        && isOptString(data, 'receiptNumber', 60)
+        && isOptString(data, 'utrRef', 60)
+        && isOptString(data, 'paymentMethod', 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudNotice(data) {
+      return data.keys().hasAll(['ownerId', 'authorName', 'title', 'description', 'category', 'priority', 'audience', 'pinned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'authorName', 'title', 'description', 'category', 'priority', 'audience', 'pinned', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 2000
+        && data.category in ['Announcement', 'PTM', 'Exam', 'Event', 'Emergency']
+        && data.priority in ['Normal', 'Important', 'Urgent']
+        && data.audience in ['ALL', 'PARENTS', 'STUDENTS', 'TEACHERS']
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserRecord(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'category', 'content', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'category', 'content', 'tags', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.category in ['Note', 'Archive', 'Dataset', 'Audit']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 4000
+        && (!('tags' in data) || (
+          data.tags is list &&
+          data.tags.size() <= 10 &&
+          (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------- Connection Probe Doc (No PII, Read-Only Probe) ----------
+    match /test/{docId} {
+      allow get: if isSignedIn() && docId == 'connection';
+      allow list, write: if false;
+    }
+
+    // ---------- Users Public Metadata + Split PII Subcollection ----------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (isOwner(userId) || isAdmin())
+        && (incoming().role == 'MEMBER' || isBootstrappedAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/private/info);
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'schoolId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      match /private/{infoDocId} {
+        allow get: if isSignedIn() && isValidId(userId) && infoDocId == 'info' && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid == userId || isBootstrappedAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && infoDocId == 'info'
+          && isValidUserPrivateInfo(incoming(), userId)
+          && (isOwner(userId) || isAdmin())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && infoDocId == 'info'
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'address', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(userId) && infoDocId == 'info';
+      }
+    }
+
+    // ---------- Admin Registry ----------
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isBootstrappedAdmin()
+        && isValidId(userId)
+        && isValidAdminEntry(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isBootstrappedAdmin() && isValidId(userId);
+    }
+
+    // ---------- Scalable Cloud Students Collection (PII Protected) ----------
+    match /cloudStudents/{studentId} {
+      allow get: if isSignedIn() && isValidId(studentId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(studentId)
+        && isValidCloudStudent(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(studentId)
+        && isValidCloudStudent(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid && (
+              (existing().status != 'ARCHIVED' && incoming().diff(existing()).affectedKeys().hasOnly([
+                'fullName', 'className', 'rollNumber', 'gender', 'dob',
+                'fatherName', 'motherName', 'guardianPhone',
+                'tcNumber', 'tcStatus', 'previousSchool',
+                'city', 'state', 'pinCode', 'address',
+                'studentMode', 'apaarId', 'penNumber', 'samagraId',
+                'status', 'updatedAt'
+              ])) ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+            )
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(studentId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ---------- Scalable Cloud Fees Collection ----------
+    match /cloudFees/{feeId} {
+      allow get: if isSignedIn() && isValidId(feeId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(feeId)
+        && isValidCloudFee(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(feeId)
+        && isValidCloudFee(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status != 'Paid'
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'receiptNumber', 'utrRef', 'paymentMethod', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'amount', 'dueDate', 'updatedAt'])
+            )
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(feeId)
+        && (isAdmin() || (existing().ownerId == request.auth.uid && existing().status != 'Paid'));
+    }
+
+    // ---------- Cloud Notices Collection ----------
+    match /cloudNotices/{noticeId} {
+      allow get: if isSignedIn() && isValidId(noticeId) && (
+        existing().ownerId == request.auth.uid ||
+        existing().audience in ['ALL', 'PARENTS', 'STUDENTS', 'TEACHERS'] ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        isBootstrappedAdmin() ||
+        resource.data.audience in ['ALL', 'PARENTS', 'STUDENTS', 'TEACHERS']
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(noticeId)
+        && isValidCloudNotice(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(noticeId)
+        && isValidCloudNotice(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'priority', 'audience', 'pinned', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(noticeId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ---------- Personal User Workspace Records ----------
+    match /userRecords/{recordId} {
+      allow get: if isSignedIn() && isValidId(recordId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(recordId)
+        && isValidUserRecord(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(recordId)
+        && isValidUserRecord(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'content', 'tags', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(recordId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}

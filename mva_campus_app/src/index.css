@@ -1,0 +1,246 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes mvaPhotoPan {
+  0% {
+    transform: scale(1.04) translate3d(-1.2%, -0.8%, 0);
+  }
+  50% {
+    transform: scale(1.1) translate3d(0.8%, -1.4%, 0);
+  }
+  100% {
+    transform: scale(1.06) translate3d(1.4%, 0.9%, 0);
+  }
+}
+
+@keyframes mvaNebulaFloatA {
+  0% {
+    transform: translate3d(-4%, -2%, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(5%, 3%, 0) scale(1.12);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(2%, -3%, 0) scale(1.04);
+    opacity: 0.78;
+  }
+}
+
+@keyframes mvaNebulaFloatB {
+  0% {
+    transform: translate3d(3%, 2%, 0) scale(1.02);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(-5%, -3%, 0) scale(1.14);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(-2%, 4%, 0) scale(0.98);
+    opacity: 0.7;
+  }
+}
+
+@keyframes mvaOrbitSpinSlow {
+  from {
+    transform: rotate(0deg) scale(1.03);
+  }
+  to {
+    transform: rotate(360deg) scale(1.03);
+  }
+}
+
+@keyframes mvaOrbitSpinReverse {
+  from {
+    transform: rotate(360deg) scale(1.05);
+  }
+  to {
+    transform: rotate(0deg) scale(1.05);
+  }
+}
+
+@keyframes mvaOrbDriftA {
+  0% {
+    transform: translate3d(0px, 0px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(28px, -22px, 0) scale(1.08);
+  }
+  100% {
+    transform: translate3d(-18px, 16px, 0) scale(0.96);
+  }
+}
+
+@keyframes mvaOrbDriftB {
+  0% {
+    transform: translate3d(0px, 0px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-32px, -18px, 0) scale(1.1);
+  }
+  100% {
+    transform: translate3d(22px, 20px, 0) scale(0.94);
+  }
+}
+
+@keyframes mvaHorizonSweep {
+  0% {
+    transform: translate3d(-6%, 0px, 0);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(6%, -4px, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-3%, 2px, 0);
+    opacity: 0.75;
+  }
+}
+
+@keyframes mvaStarTwinkle {
+  0% {
+    opacity: 0.28;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 0.95;
+    transform: scale(1.3);
+  }
+}
+
+.mva-bg-nebula-a {
+  animation: mvaNebulaFloatA 16s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.mva-bg-nebula-b {
+  animation: mvaNebulaFloatB 20s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.mva-bg-orbit-cw {
+  transform-origin: center center;
+  animation: mvaOrbitSpinSlow 68s linear infinite;
+  will-change: transform;
+}
+
+.mva-bg-orbit-ccw {
+  transform-origin: center center;
+  animation: mvaOrbitSpinReverse 84s linear infinite;
+  will-change: transform;
+}
+
+.mva-bg-orb-a {
+  animation: mvaOrbDriftA 13s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.mva-bg-orb-b {
+  animation: mvaOrbDriftB 17s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.mva-bg-horizon {
+  animation: mvaHorizonSweep 11s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+.mva-cosmic-card {
+  background: rgba(6, 20, 62, 0.68);
+  border: 1px solid rgba(96, 165, 250, 0.28);
+  box-shadow: 0 0 38px rgba(14, 165, 233, 0.22), inset 0 1px 0 rgba(191, 219, 254, 0.16);
+  backdrop-filter: blur(18px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .mva-no-motion,
+  .mva-bg-nebula-a,
+  .mva-bg-nebula-b,
+  .mva-bg-orbit-cw,
+  .mva-bg-orbit-ccw,
+  .mva-bg-orb-a,
+  .mva-bg-orb-b,
+  .mva-bg-horizon {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body > *:not(#mva-print-overlay) {
+    display: none !important;
+  }
+
+  #mva-print-overlay {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  #mva-print-overlay .mva-print-toolbar {
+    display: none !important;
+  }
+
+  #mva-print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+}
+

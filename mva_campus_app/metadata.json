@@ -1,0 +1,6 @@
+{
+  "name": "Macro Vision Academy Burhanpur — School & Parent Portal",
+  "description": "Everything about your child's school journey — in one place. Secure marks, attendance, homework, study notes, 3D campus tour, and 15,000+ student records.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
