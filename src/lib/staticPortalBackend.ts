@@ -4527,7 +4527,13 @@ export async function handleStaticPortalRequest(
   }
 
   // ---- Shared Campus Views ----
-  if (method === 'GET' && pathname === '/api/homework') return jsonResponse(state.homework);
+  if (method === 'GET' && pathname === '/api/homework') {
+    const filterClassId = parsedUrl.searchParams.get('classId');
+    const items = filterClassId
+      ? state.homework.filter((h) => Number(h.classId) === Number(filterClassId))
+      : state.homework;
+    return jsonResponse(items);
+  }
   if (method === 'POST' && pathname === '/api/teacher/homework') {
     const targetClassId = Number(body.classId || currentUser.assignedClassId || 1);
     const wingGuard = checkWingClassAccessStatic(state, currentUser, targetClassId);
@@ -4606,7 +4612,13 @@ export async function handleStaticPortalRequest(
     return jsonResponse({ deleted: ids.size, deletedCount: ids.size, ok: true });
   }
 
-  if (method === 'GET' && pathname === '/api/notes') return jsonResponse(state.notes);
+  if (method === 'GET' && pathname === '/api/notes') {
+    const filterClassId = parsedUrl.searchParams.get('classId');
+    const items = filterClassId
+      ? state.notes.filter((n) => Number(n.classId) === Number(filterClassId))
+      : state.notes;
+    return jsonResponse(items);
+  }
   if (method === 'POST' && pathname === '/api/teacher/notes') {
     const targetClassId = Number(body.classId || currentUser.assignedClassId || 1);
     const wingGuard = checkWingClassAccessStatic(state, currentUser, targetClassId);

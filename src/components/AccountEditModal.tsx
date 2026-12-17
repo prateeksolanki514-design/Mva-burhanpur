@@ -64,16 +64,18 @@ export const AccountEditModal: React.FC<AccountEditModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr('');
-    if (!/^[A-Za-z0-9_-]{3,40}$/.test(form.username.trim())) {
-      setErr('Login ID must be 3–40 characters (letters, numbers, hyphens, or underscores).');
+    const idRegex = form.role === 'STUDENT' ? /^[A-Za-z0-9][A-Za-z0-9 _/-]{2,39}$/ : /^[A-Za-z0-9_-]{3,40}$/;
+    if (!idRegex.test(form.username.trim())) {
+      setErr('Login ID must be 3–40 characters (letters, numbers, hyphens, underscores, or student admission symbols).');
       return;
     }
     if (!form.fullName.trim()) {
       setErr('Full Name is required.');
       return;
     }
-    if (form.newPassword.trim().length > 0 && form.newPassword.trim().length < 4) {
-      setErr('New password must be at least 4 characters (or leave blank to keep current password).');
+    const minPwd = form.role === 'STUDENT' ? 2 : 4;
+    if (form.newPassword.trim().length > 0 && form.newPassword.trim().length < minPwd) {
+      setErr(`New password must be at least ${minPwd} characters (or leave blank to keep current password).`);
       return;
     }
 

@@ -371,16 +371,16 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
     setCredError('');
     const cleanUsername = credUsername.trim();
     const cleanPass = credPassword.trim();
-    if (!/^[A-Za-z0-9_-]{3,40}$/.test(cleanUsername)) {
-      setCredError('Login username must be 3–40 characters (letters, numbers, hyphens, or underscores).');
+    if (!/^[A-Za-z0-9][A-Za-z0-9 _/-]{2,39}$/.test(cleanUsername)) {
+      setCredError('Login username must be 3–40 characters (letters, numbers, spaces, slashes, hyphens, or underscores).');
       return;
     }
-    if (cleanPass.length > 0 && cleanPass.length < 4) {
-      setCredError('Password must be at least 4 characters long.');
+    if (cleanPass.length > 0 && cleanPass.length < 2) {
+      setCredError('Password must be at least 2 characters long.');
       return;
     }
     if (cleanPass.length === 0 && !credModalStudent.hasPortalPassword) {
-      setCredError('Please enter a password (minimum 4 characters) for this student.');
+      setCredError('Please enter a password (minimum 2 characters) for this student.');
       return;
     }
     setCredSaving(true);

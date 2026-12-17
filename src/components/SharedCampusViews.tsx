@@ -31,7 +31,7 @@ import {
   TimetableRow,
 } from '../types';
 import { apiFetch } from '../lib/api';
-import { formatFileSize, isSafeFileHref, resolveAttachmentHref, UploadedFileResult } from '../lib/fileUploadClient';
+import { downloadPortalAttachment, formatFileSize, isSafeFileHref, UploadedFileResult } from '../lib/fileUploadClient';
 import { printStructuredReport } from '../lib/printDocuments';
 import { BulkActionBar } from './BulkActionBar';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -2162,6 +2162,8 @@ export const HomeworkAndNotesView: React.FC<{
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [confirmState, setConfirmState] = useState<{ mode: 'single' | 'bulk'; itemId?: number; label?: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [downloadingNoteId, setDownloadingNoteId] = useState<number | null>(null);
+  const [downloadError, setDownloadError] = useState('');
 
   const canCreate =
     allowManage || user.role === 'TEACHER' || user.role === 'WING_HEAD' || user.role === 'ADMIN';
@@ -2295,10 +2297,36 @@ export const HomeworkAndNotesView: React.FC<{
     }
   };
 
+  const resolveNoteFileName = (uploaded: UploadedFileResult | null, customName: string, fallbackName: string) => {
+    const cleanCustom = customName.trim();
+    if (uploaded) {
+      if (!cleanCustom) return uploaded.fileName;
+      const uploadedExtMatch = uploaded.fileName.match(/(\.[a-z0-9]{1,8})$/i);
+      const customHasExt = /\.[a-z0-9]{1,8}$/i.test(cleanCustom);
+      return !customHasExt && uploadedExtMatch ? `${cleanCustom}${uploadedExtMatch[1]}` : cleanCustom;
+    }
+    return cleanCustom || fallbackName;
+  };
+
+  const downloadFallbackTextFile = (rawName: string, textBody: string) => {
+    const clean = (rawName || 'study_material').trim();
+    const finalName = /\.[a-z0-9]{1,8}$/i.test(clean) ? clean : `${clean}.txt`;
+    const blob = new Blob([textBody], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = finalName.endsWith('.txt') ? finalName : `${finalName}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  };
+
   const submitNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (uploadingFile) return;
     setFormError('');
+    const resolvedName = resolveNoteFileName(noteUploadedFile, fileName, 'chapter_notes.pdf');
     const res = await apiFetch('/api/teacher/notes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2308,7 +2336,7 @@ export const HomeworkAndNotesView: React.FC<{
         chapter,
         topic,
         summary,
-        fileName: noteUploadedFile?.fileName || fileName || 'chapter_notes.pdf',
+        fileName: resolvedName,
         fileUrl: noteUploadedFile?.url || '',
         fileSize: noteUploadedFile?.sizeBytes || 0,
         fileMime: noteUploadedFile?.mimeType || '',
@@ -2365,7 +2393,7 @@ export const HomeworkAndNotesView: React.FC<{
           chapter: editNoteChapter.trim(),
           topic: editNoteTopic.trim(),
           summary: editNoteSummary.trim(),
-          fileName: editNoteFile?.fileName || editNoteFileName || editingNote.fileName,
+          fileName: resolveNoteFileName(editNoteFile, editNoteFileName, editingNote.fileName),
           fileUrl: editNoteFile?.url || '',
           fileSize: editNoteFile?.sizeBytes || 0,
           fileMime: editNoteFile?.mimeType || '',
@@ -2622,6 +2650,12 @@ export const HomeworkAndNotesView: React.FC<{
                 url={h.attachmentUrl}
                 size={h.attachmentSize}
                 mime={h.attachmentMime}
+                onFallbackDownload={() =>
+                  downloadFallbackTextFile(
+                    h.attachmentName || `${h.subjectName}_${h.title}`,
+                    `Subject: ${h.subjectName} (${h.className})\nTitle: ${h.title}\nDue Date: ${h.dueDate}\nPriority: ${h.priority} · Max Score: ${h.maxScore}\nTeacher: ${h.teacherName}\n\nInstructions:\n${h.instructions}\n`
+                  )
+                }
               />
               <div className="text-[11px] text-slate-400 pt-1 flex items-center justify-between">
                 <span>Priority: {h.priority} · Max Score: {h.maxScore}</span>
@@ -2862,6 +2896,12 @@ export const HomeworkAndNotesView: React.FC<{
         </div>
       )}
 
+      {downloadError && (
+        <div className="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-4 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+          {downloadError}
+        </div>
+      )}
+
       {canCreate && (
         <BulkActionBar
           totalCount={visibleNotes.length}
@@ -2924,28 +2964,34 @@ export const HomeworkAndNotesView: React.FC<{
                   {Number(n.fileSize || 0) > 0 ? ` (${formatFileSize(n.fileSize)})` : ''}
                 </span>
                 {hasRealFile ? (
-                  <a
-                    href={resolveAttachmentHref(n.fileUrl, true)}
-                    download={n.fileName || true}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-semibold text-[#1E3A8A] dark:text-amber-400 hover:underline shrink-0"
+                  <button
+                    type="button"
+                    disabled={downloadingNoteId === n.id}
+                    onClick={async () => {
+                      setDownloadError('');
+                      setDownloadingNoteId(n.id);
+                      try {
+                        await downloadPortalAttachment(n.fileUrl, n.fileName || 'study_material', n.fileSize);
+                      } catch (err: any) {
+                        setDownloadError(err?.message || 'Could not download study note.');
+                      } finally {
+                        setDownloadingNoteId((curr) => (curr === n.id ? null : curr));
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 font-semibold text-[#1E3A8A] dark:text-amber-400 hover:underline shrink-0 disabled:opacity-60"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Download</span>
-                  </a>
+                    <span>{downloadingNoteId === n.id ? 'Downloading...' : 'Download'}</span>
+                  </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => {
-                      const blob = new Blob([`${n.chapter} — ${n.topic}\n\n${n.summary}\n`], { type: 'text/plain' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = n.fileName.endsWith('.txt') ? n.fileName : `${n.fileName}.txt`;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                    }}
+                    onClick={() =>
+                      downloadFallbackTextFile(
+                        n.fileName,
+                        `${n.subjectName} · ${n.chapter} — ${n.topic}\n\n${n.summary}\n`
+                      )
+                    }
                     className="inline-flex items-center gap-1 font-semibold text-[#1E3A8A] dark:text-amber-400 hover:underline shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />

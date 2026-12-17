@@ -2,9 +2,9 @@ import React, { useRef, useState } from 'react';
 import { Download, FileSpreadsheet, FileText, Film, Image as ImageIcon, Paperclip, Upload, X } from 'lucide-react';
 import {
   ACCEPTED_PORTAL_FILE_TYPES,
+  downloadPortalAttachment,
   formatFileSize,
   isSafeFileHref,
-  resolveAttachmentHref,
   UploadedFileResult,
   uploadLargeFile,
   UploadProgressInfo,
@@ -219,31 +219,56 @@ export const FileAttachmentPill: React.FC<{
   url?: string;
   size?: number;
   mime?: string;
-}> = ({ name, url, size, mime }) => {
+  onFallbackDownload?: () => void;
+}> = ({ name, url, size, mime, onFallbackDownload }) => {
+  const [downloading, setDownloading] = useState(false);
+  const [downloadErr, setDownloadErr] = useState('');
   const cleanName = String(name || '').trim();
-  const safeUrl = isSafeFileHref(url) ? resolveAttachmentHref(url, true) : '';
-  if (!cleanName && !safeUrl) return null;
+  const hasRealUrl = isSafeFileHref(url);
+  if (!cleanName && !hasRealUrl) return null;
+
+  const handleDownload = async () => {
+    setDownloadErr('');
+    if (hasRealUrl) {
+      setDownloading(true);
+      try {
+        await downloadPortalAttachment(url, cleanName || 'attachment', size);
+      } catch (err: any) {
+        setDownloadErr(err?.message || 'Download failed.');
+      } finally {
+        setDownloading(false);
+      }
+    } else if (onFallbackDownload) {
+      onFallbackDownload();
+    }
+  };
+
+  const canDownload = hasRealUrl || Boolean(onFallbackDownload);
 
   return (
-    <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 px-3 py-1.5 text-xs max-w-full">
-      <FileTypeIcon name={cleanName || 'attachment'} mime={mime} />
-      <span className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[220px]">
-        {cleanName || 'Attached File'}
-      </span>
-      {Number(size || 0) > 0 && (
-        <span className="font-mono text-[10px] text-slate-500 shrink-0">({formatFileSize(size)})</span>
-      )}
-      {safeUrl && (
-        <a
-          href={safeUrl}
-          download={cleanName || true}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 font-semibold text-[#1E3A8A] dark:text-amber-400 hover:underline shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Download</span>
-        </a>
+    <div className="mt-2 space-y-1">
+      <div className="inline-flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 px-3 py-1.5 text-xs max-w-full">
+        <FileTypeIcon name={cleanName || 'attachment'} mime={mime} />
+        <span className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[220px]" title={cleanName || 'Attached File'}>
+          {cleanName || 'Attached File'}
+        </span>
+        {Number(size || 0) > 0 && (
+          <span className="font-mono text-[10px] text-slate-500 shrink-0">({formatFileSize(size)})</span>
+        )}
+        {canDownload && (
+          <button
+            type="button"
+            disabled={downloading}
+            onClick={handleDownload}
+            className="inline-flex items-center gap-1 font-semibold text-[#1E3A8A] dark:text-amber-400 hover:underline shrink-0 disabled:opacity-60"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{downloading ? 'Downloading...' : 'Download'}</span>
+          </button>
+        )}
+      </div>
+      {downloadErr && (
+        <div className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">{downloadErr}</div>
       )}
     </div>
   );

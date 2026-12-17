@@ -372,10 +372,10 @@ app.post('/api/auth/login', (req, res) => {
     res.status(400).json({ error: 'Please enter both your School ID / Username and password.' });
     return;
   }
-  const cleanUser = username.trim();
+  const cleanUser = username.trim().replace(/\s+/g, ' ');
   if (cleanUser.includes('@')) {
     res.status(400).json({
-      error: 'Email login is disabled. Please sign in with your assigned School ID (e.g. Adminmva, ENR-01, FEE-01, TCH-01, or STU-10A-001).',
+      error: 'Email login is disabled. Please sign in with your Admission Number (for students) or assigned Staff/Teacher ID.',
     });
     return;
   }
@@ -387,7 +387,7 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   const user = db
-    .prepare('SELECT id, username, role, passwordHash, status FROM users WHERE UPPER(username) = UPPER(?)')
+    .prepare('SELECT id, username, role, passwordHash, status FROM users WHERE UPPER(TRIM(username)) = UPPER(?)')
     .get(cleanUser) as
     | {
         id: number;
@@ -403,8 +403,8 @@ app.post('/api/auth/login', (req, res) => {
     res.status(401).json({
       error:
         user && (user.role as string) === 'PARENT'
-          ? 'Separate Parent logins have been removed. Parents can sign in using their child’s Student School ID (e.g. STU-10A-001).'
-          : 'Invalid School ID or password. Check your issued credentials and try again.',
+          ? 'Separate Parent logins have been removed. Parents can sign in using their child’s Admission Number.'
+          : 'Invalid Admission Number / School ID or password. Check your issued credentials and try again.',
     });
     return;
   }
@@ -435,14 +435,24 @@ app.post('/api/auth/login', (req, res) => {
       .get(user.username) as { className: string; section: string } | undefined;
     if (stuCls?.section && verifyPassword(stuCls.section, user.passwordHash)) {
       const submittedNorm = password.trim().toUpperCase().replace(/\s+/g, ' ');
-      const secUpper = stuCls.section.trim().toUpperCase();
+      const secUpper = stuCls.section.trim().toUpperCase().replace(/\s+/g, ' ');
       const gradeDigits = stuCls.className.replace(/\D+/g, '');
+      const streamPart = stuCls.className.replace(/^Class\s+\d+\s*/i, '').trim().toUpperCase();
       const allowedAliases = new Set([
         secUpper,
+        `${gradeDigits}-${secUpper}`,
+        `${gradeDigits} - ${secUpper}`,
+        `${gradeDigits} ${secUpper}`,
         `${gradeDigits}TH-${secUpper}`,
         `${gradeDigits}TH ${secUpper}`,
+        `${gradeDigits}TH - ${secUpper}`,
         `CLASS ${gradeDigits} - ${secUpper}`,
+        `${stuCls.className.toUpperCase()} - ${secUpper}`,
       ]);
+      if (streamPart) {
+        allowedAliases.add(`${gradeDigits}TH ${streamPart} - ${secUpper}`);
+        allowedAliases.add(`${streamPart} - ${secUpper}`);
+      }
       if (allowedAliases.has(submittedNorm)) {
         passwordMatched = true;
       }
@@ -618,7 +628,10 @@ app.get('/api/admin/backup', requireAuth, requireRoles('ADMIN'), (req: AuthedReq
 });
 
 app.put('/api/admin/settings', requireAuth, requireRoles('ADMIN'), (req: AuthedRequest, res) => {
-  const s = req.body;
+  const current = db.prepare('SELECT * FROM school_settings WHERE id = 1').get() as Record<string, any>;
+  // Merge over the stored row so a partial payload updates only the fields it
+  // sends instead of binding undefined values (which used to throw a 500).
+  const s = { ...current, ...(req.body || {}) };
   db.prepare(`
     UPDATE school_settings SET
       schoolName = ?, currentAcademicYear = ?, tagline = ?, schoolEmail = ?, schoolPhone = ?,
@@ -1052,11 +1065,13 @@ app.post('/api/admin/students/bulk-csv', requireAuth, requireRoles('ENROLLMENT_S
       const byId = allClasses.find((c) => c.id === Number(trimmed));
       if (byId) return byId.id;
     }
-    const norm = trimmed.toLowerCase().replace(/[\s-]+/g, '');
-    const match = allClasses.find(
-      (c) => `${c.name}${c.section}`.toLowerCase().replace(/[\s-]+/g, '') === norm ||
-             `${c.name.replace(/\D+/g, '')}${c.section}`.toLowerCase() === norm
-    );
+    const norm = trimmed.toLowerCase().replace(/\b(\d{1,2})(?:th|st|nd|rd)\b/g, '$1').replace(/[\s-]+/g, '');
+    const match = allClasses.find((c) => {
+      const cFull = `${c.name}${c.section}`.toLowerCase().replace(/[\s-]+/g, '');
+      const cShort = `${c.name.replace(/^Class\s+/i, '')}${c.section}`.toLowerCase().replace(/[\s-]+/g, '');
+      const cNumOnly = `${c.name.replace(/\D+/g, '')}${c.section}`.toLowerCase().replace(/[\s-]+/g, '');
+      return cFull === norm || cShort === norm || cNumOnly === norm;
+    });
     return match ? match.id : fallbackClassId;
   };
 
@@ -1071,7 +1086,7 @@ app.post('/api/admin/students/bulk-csv', requireAuth, requireRoles('ENROLLMENT_S
   try {
     for (let rIdx = 1; rIdx < parsed.length; rIdx++) {
       const cols = parsed[rIdx];
-      const fullName = String(cols[iName] || '').trim();
+      const fullName = String(cols[iName] || '').replace(/\s+/g, ' ').trim();
       if (!fullName) {
         skipped++;
         continue;
@@ -1087,20 +1102,21 @@ app.post('/api/admin/students/bulk-csv', requireAuth, requireRoles('ENROLLMENT_S
         rollNumber = (maxRow?.mr || 0) + 1;
       }
 
-      let schoolId = iId >= 0 ? String(cols[iId] || '').trim() : '';
+      const rawAdm = iAdmNo >= 0 ? String(cols[iAdmNo] || '').replace(/\s+/g, ' ').trim() : '';
+      let schoolId = iId >= 0 ? String(cols[iId] || '').replace(/\s+/g, ' ').trim() : rawAdm;
       if (!schoolId) {
-        schoolId = `STU-${gradePad}${clsObj.section}-${String(rollNumber).padStart(3, '0')}`;
+        schoolId = `MVA-${gradePad}-${String(rollNumber).padStart(4, '0')}`;
         while (
           db.prepare('SELECT 1 FROM students WHERE UPPER(schoolId) = UPPER(?)').get(schoolId) ||
           db.prepare('SELECT 1 FROM users WHERE UPPER(username) = UPPER(?)').get(schoolId)
         ) {
           rollNumber += 1;
-          schoolId = `STU-${gradePad}${clsObj.section}-${String(rollNumber).padStart(3, '0')}`;
+          schoolId = `MVA-${gradePad}-${String(rollNumber).padStart(4, '0')}`;
         }
       }
 
-      if (!/^[A-Za-z0-9_-]{3,40}$/.test(schoolId)) {
-        errors.push(`Row ${rIdx + 1}: Invalid School ID "${schoolId}"`);
+      if (!/^[A-Za-z0-9][A-Za-z0-9 _/-]{2,39}$/.test(schoolId)) {
+        errors.push(`Row ${rIdx + 1}: Invalid Admission No / School ID "${schoolId}"`);
         skipped++;
         continue;
       }
@@ -1115,7 +1131,7 @@ app.post('/api/admin/students/bulk-csv', requireAuth, requireRoles('ENROLLMENT_S
       }
 
       admCounter += 1;
-      const admissionNumber = (iAdmNo >= 0 && cols[iAdmNo]) || `MVA-ADM-${yearStr}-${String(admCounter).padStart(5, '0')}`;
+      const admissionNumber = rawAdm || schoolId || `MVA-ADM-${yearStr}-${String(admCounter).padStart(5, '0')}`;
       const phone = iPhone >= 0 && cols[iPhone] ? cols[iPhone] : '+91 98260 00000';
       const addr = (iAddress >= 0 && cols[iAddress]) || 'Burhanpur, MP';
       const city = (iCity >= 0 && cols[iCity]) || 'Burhanpur';
@@ -1179,7 +1195,8 @@ app.post('/api/admin/students/bulk-csv', requireAuth, requireRoles('ENROLLMENT_S
       );
 
       const csvPassRaw = iPortalPass >= 0 ? String(cols[iPortalPass] || '').trim() : '';
-      const csvPassHash = csvPassRaw.length >= 3 ? hashPassword(csvPassRaw) : 'UNASSIGNED';
+      const effectivePass = csvPassRaw.length >= 2 ? csvPassRaw : clsObj.section;
+      const csvPassHash = effectivePass.length >= 2 ? hashPassword(effectivePass) : 'UNASSIGNED';
 
       db.prepare(`
         INSERT INTO users (username, role, fullName, email, phone, passwordHash, assignedClassId, status, mustChangePassword, createdAt)
@@ -1205,17 +1222,17 @@ app.post('/api/admin/students/bulk-csv', requireAuth, requireRoles('ENROLLMENT_S
 
 app.post('/api/admin/students', requireAuth, requireRoles('ENROLLMENT_STAFF', 'WING_HEAD', 'ADMIN'), (req: AuthedRequest, res) => {
   const b = req.body;
-  const cleanSchoolId = String(b.schoolId || '').trim();
-  const cleanFullName = String(b.fullName || '').trim();
+  const cleanSchoolId = String(b.schoolId || '').replace(/\s+/g, ' ').trim();
+  const cleanFullName = String(b.fullName || '').replace(/\s+/g, ' ').trim();
   const classIdNum = Number(b.classId);
   const rollNum = Number(b.rollNumber);
 
   if (!cleanFullName || !cleanSchoolId || !classIdNum || !rollNum || rollNum < 1) {
-    res.status(400).json({ error: 'Full Name, Student School ID, Class, and Roll Number are required.' });
+    res.status(400).json({ error: 'Full Name, Admission No / School ID, Class, and Roll Number are required.' });
     return;
   }
-  if (!/^[A-Za-z0-9_-]{3,40}$/.test(cleanSchoolId)) {
-    res.status(400).json({ error: 'Student School ID must be 3–40 characters (letters, numbers, hyphens, or underscores).' });
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _/-]{2,39}$/.test(cleanSchoolId)) {
+    res.status(400).json({ error: 'Admission No / School ID must be 3–40 characters (letters, numbers, spaces, slashes, hyphens, or underscores).' });
     return;
   }
   const classExists = db.prepare('SELECT id, wingId FROM classes WHERE id = ?').get(classIdNum) as
@@ -1458,9 +1475,9 @@ app.post('/api/admin/students/:id/password', requireAuth, requireRoles('TEACHER'
     return;
   }
 
-  const requestedUsername = req.body?.username !== undefined ? String(req.body.username || '').trim() : st.schoolId;
-  if (!/^[A-Za-z0-9_-]{3,40}$/.test(requestedUsername)) {
-    res.status(400).json({ error: 'Student login username must be 3–40 characters (letters, numbers, hyphens, or underscores).' });
+  const requestedUsername = req.body?.username !== undefined ? String(req.body.username || '').replace(/\s+/g, ' ').trim() : st.schoolId;
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _/-]{2,39}$/.test(requestedUsername)) {
+    res.status(400).json({ error: 'Student login username must be 3–40 characters (letters, numbers, spaces, slashes, hyphens, or underscores).' });
     return;
   }
 
@@ -1485,12 +1502,12 @@ app.post('/api/admin/students/:id/password', requireAuth, requireRoles('TEACHER'
   const currentlyHasPassword = Boolean(
     existingUser && existingUser.passwordHash && existingUser.passwordHash !== 'UNASSIGNED'
   );
-  if (newPass.length > 0 && newPass.length < 3) {
-    res.status(400).json({ error: 'Password must be at least 3 characters long.' });
+  if (newPass.length > 0 && newPass.length < 2) {
+    res.status(400).json({ error: 'Password must be at least 2 characters long.' });
     return;
   }
   if (newPass.length === 0 && !currentlyHasPassword) {
-    res.status(400).json({ error: 'Password must be at least 3 characters long.' });
+    res.status(400).json({ error: 'Password must be at least 2 characters long.' });
     return;
   }
   const requirePwdChange = req.body?.requirePasswordChange ? 1 : 0;
@@ -1500,7 +1517,7 @@ app.post('/api/admin/students/:id/password', requireAuth, requireRoles('TEACHER'
     db.prepare('UPDATE students SET schoolId = ?, portalEnabled = 1 WHERE id = ?').run(requestedUsername, st.id);
 
     if (existingUser) {
-      if (newPass.length >= 3) {
+      if (newPass.length >= 2) {
         db.prepare(
           "UPDATE users SET username = ?, passwordHash = ?, status = 'ACTIVE', mustChangePassword = ?, assignedClassId = ? WHERE id = ?"
         ).run(requestedUsername, hashPassword(newPass), requirePwdChange, st.classId, existingUser.id);
@@ -1831,18 +1848,18 @@ app.put('/api/admin/students/:id', requireAuth, requireRoles('ENROLLMENT_STAFF',
     return;
   }
 
-  const cleanFullName = String(b.fullName ?? existing.fullName).trim();
-  const cleanSchoolId = String(b.schoolId ?? existing.schoolId).trim();
+  const cleanFullName = String(b.fullName ?? existing.fullName).replace(/\s+/g, ' ').trim();
+  const cleanSchoolId = String(b.schoolId ?? existing.schoolId).replace(/\s+/g, ' ').trim();
   const nextClassId = Number(b.classId ?? existing.classId);
   const autoAssignRoll = Boolean(b.autoAssignRoll);
   const requestedRoll = Number(b.rollNumber ?? existing.rollNumber);
 
   if (!cleanFullName || !cleanSchoolId || !Number.isInteger(nextClassId) || nextClassId <= 0) {
-    res.status(400).json({ error: 'Student School ID, Full Name, and Class are required.' });
+    res.status(400).json({ error: 'Student Admission No / School ID, Full Name, and Class are required.' });
     return;
   }
-  if (!/^[A-Za-z0-9_-]{3,40}$/.test(cleanSchoolId)) {
-    res.status(400).json({ error: 'Student School ID must be 3–40 characters (letters, numbers, hyphens, or underscores).' });
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _/-]{2,39}$/.test(cleanSchoolId)) {
+    res.status(400).json({ error: 'Student Admission No / School ID must be 3–40 characters (letters, numbers, spaces, slashes, hyphens, or underscores).' });
     return;
   }
 
@@ -3699,8 +3716,8 @@ app.put('/api/admin/users/:id', requireAuth, requireRoles('ADMIN'), (req: Authed
   }
 
   const b = req.body || {};
-  const cleanUser = String(b.username ?? existing.username).trim();
-  const cleanFullName = String(b.fullName ?? existing.fullName).trim();
+  const cleanUser = String(b.username ?? existing.username).replace(/\s+/g, ' ').trim();
+  const cleanFullName = String(b.fullName ?? existing.fullName).replace(/\s+/g, ' ').trim();
   const cleanRole = String(b.role ?? existing.role).trim();
   const cleanStatus = b.status === 'DISABLED' ? 'DISABLED' : b.status === 'ACTIVE' ? 'ACTIVE' : existing.status;
   const cleanEmail = String(b.email ?? existing.email ?? '').trim();
@@ -3722,12 +3739,15 @@ app.put('/api/admin/users/:id', requireAuth, requireRoles('ADMIN'), (req: Authed
     res.status(400).json({ error: 'Valid Username, Full Name, and Role are required.' });
     return;
   }
-  if (!/^[A-Za-z0-9_-]{3,40}$/.test(cleanUser)) {
-    res.status(400).json({ error: 'Username / Login ID must be 3–40 characters (letters, numbers, hyphens, or underscores).' });
+  const userIdPattern = cleanRole === 'STUDENT' || existing.role === 'STUDENT'
+    ? /^[A-Za-z0-9][A-Za-z0-9 _/-]{2,39}$/
+    : /^[A-Za-z0-9_-]{3,40}$/;
+  if (!userIdPattern.test(cleanUser)) {
+    res.status(400).json({ error: 'Username / Login ID must be 3–40 characters (letters, numbers, hyphens, underscores, or student admission symbols).' });
     return;
   }
-  if (cleanNewPass.length > 0 && cleanNewPass.length < 4) {
-    res.status(400).json({ error: 'New password must be at least 4 characters long (or leave blank to keep current).' });
+  if (cleanNewPass.length > 0 && cleanNewPass.length < 2) {
+    res.status(400).json({ error: 'New password must be at least 2 characters long (or leave blank to keep current).' });
     return;
   }
   if (id === req.user!.id && (cleanRole !== 'ADMIN' || cleanStatus !== 'ACTIVE')) {
@@ -5186,14 +5206,38 @@ app.get('/api/students/:id/overview', requireAuth, (req: AuthedRequest, res) => 
 
   const attendance = db.prepare('SELECT * FROM attendance WHERE studentId = ? ORDER BY date DESC LIMIT 45').all(studentId);
   const fees = db.prepare('SELECT * FROM fees WHERE studentId = ? ORDER BY id DESC').all(studentId);
-  const homework = db
+  let homework = db
     .prepare(`
       SELECT h.*, sub.name AS subjectName, u.fullName AS teacherName
       FROM homework h
       JOIN subjects sub ON sub.id = h.subjectId
       JOIN users u ON u.id = h.teacherId
-      WHERE h.classId = ? OR h.classId = (SELECT id FROM classes WHERE name = 'Class 10' AND section = 'A' LIMIT 1)
-      ORDER BY h.dueDate ASC
+      WHERE h.classId = ?
+      ORDER BY h.id DESC
+      LIMIT 12
+    `)
+    .all(student.classId);
+  if (homework.length === 0) {
+    homework = db
+      .prepare(`
+        SELECT h.*, sub.name AS subjectName, u.fullName AS teacherName
+        FROM homework h
+        JOIN subjects sub ON sub.id = h.subjectId
+        JOIN users u ON u.id = h.teacherId
+        WHERE h.classId = (SELECT id FROM classes WHERE name = 'Class 10' AND section = 'A' LIMIT 1)
+        ORDER BY h.id DESC
+        LIMIT 12
+      `)
+      .all();
+  }
+  const notes = db
+    .prepare(`
+      SELECT n.*, sub.name AS subjectName, u.fullName AS teacherName
+      FROM notes n
+      JOIN subjects sub ON sub.id = n.subjectId
+      JOIN users u ON u.id = n.teacherId
+      WHERE n.classId = ?
+      ORDER BY n.id DESC
       LIMIT 12
     `)
     .all(student.classId);
@@ -5216,7 +5260,7 @@ app.get('/api/students/:id/overview', requireAuth, (req: AuthedRequest, res) => 
     `)
     .all(student.classId);
 
-  res.json({ student, marks, attendance, fees, homework, remarks, chronosphereFeedback, activities, performanceVideos, cloudNotes, notices, timetable, classHistory });
+  res.json({ student, marks, attendance, fees, homework, notes, remarks, chronosphereFeedback, activities, performanceVideos, cloudNotes, notices, timetable, classHistory });
 });
 
 app.post('/api/students/:id/cloud-notes', requireAuth, (req: AuthedRequest, res) => {
@@ -6853,7 +6897,19 @@ function resolveMimeFallback(ext: string, providedMime?: string): string {
     '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     '.ppt': 'application/vnd.ms-powerpoint',
     '.zip': 'application/zip',
-    '.txt': 'text/plain',
+    '.rar': 'application/vnd.rar',
+    '.7z': 'application/x-7z-compressed',
+    '.tar': 'application/x-tar',
+    '.gz': 'application/gzip',
+    '.txt': 'text/plain; charset=utf-8',
+    '.md': 'text/markdown; charset=utf-8',
+    '.rtf': 'application/rtf',
+    '.json': 'application/json',
+    '.xml': 'application/xml',
+    '.tsv': 'text/tab-separated-values',
+    '.ods': 'application/vnd.oasis.opendocument.spreadsheet',
+    '.odt': 'application/vnd.oasis.opendocument.text',
+    '.odp': 'application/vnd.oasis.opendocument.presentation',
     '.jpg': 'image/jpeg',
     '.jpeg': 'image/jpeg',
     '.png': 'image/png',
@@ -7071,13 +7127,18 @@ app.get('/api/files/:storedName', (req, res) => {
     .get(storedName) as { originalName: string; mimeType: string } | undefined;
 
   const downloadMode = req.query.download === '1' || req.query.download === 'true';
-  const safeDisplayName = (meta?.originalName || storedName).replace(/["\r\n\\]/g, '_');
+  const rawDisplayName = (meta?.originalName || storedName).replace(/[\r\n\\]/g, '_');
+  const asciiDisplayName = rawDisplayName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, "'") || storedName;
+  const encodedDisplayName = encodeURIComponent(rawDisplayName);
   const mime = meta?.mimeType || 'application/octet-stream';
   const isInlineSafe = !downloadMode && (mime.startsWith('image/') || mime.startsWith('video/') || mime === 'application/pdf');
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', mime);
-  res.setHeader('Content-Disposition', `${isInlineSafe ? 'inline' : 'attachment'}; filename="${safeDisplayName}"`);
+  res.setHeader(
+    'Content-Disposition',
+    `${isInlineSafe ? 'inline' : 'attachment'}; filename="${asciiDisplayName}"; filename*=UTF-8''${encodedDisplayName}`
+  );
   res.sendFile(resolved);
 });
 

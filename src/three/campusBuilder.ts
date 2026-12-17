@@ -1429,7 +1429,7 @@ export function buildCampusScene(maxAniso: number): BuiltCampusScene {
   const [whX, whZ] = frameToWorld(SW_OX, SW_OZ, SW_RY, -16.5, -16.2);
   whiteHouse.position.set(whX, 0, whZ);
   // Turn the pavilion 180° so its stepped main entrance / columned portico faces
-  // the Marble Taj Dome (+X in the SW frame) instead of the Swad Sansad courtyard.
+  // straight along the campus grid toward the Marble Taj Dome (+X in the SW frame).
   whiteHouse.rotation.y = SW_RY + Math.PI;
 
   const whiteLimestoneMat = tracker.mat(

@@ -174,8 +174,8 @@ export const StudentEditModal: React.FC<StudentEditModalProps> = ({
       setErr('Student full name is required.');
       return;
     }
-    if (!/^[A-Za-z0-9_-]{3,40}$/.test(form.schoolId.trim())) {
-      setErr('Student Login ID must be 3–40 characters (letters, numbers, hyphens, underscores).');
+    if (!/^[A-Za-z0-9][A-Za-z0-9 _/-]{2,39}$/.test(form.schoolId.trim())) {
+      setErr('Student Login / Admission No. must be 3–40 characters (letters, numbers, spaces, slashes, hyphens, underscores).');
       return;
     }
     setSaving(true);

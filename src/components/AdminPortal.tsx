@@ -969,16 +969,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     const clean = modalPassword.trim();
     const cleanUser = modalUsername.trim();
     if (passwordModal.kind === 'student') {
-      if (!/^[A-Za-z0-9_-]{3,40}$/.test(cleanUser)) {
-        setModalError('Student login username must be 3–40 characters (letters, numbers, hyphens, or underscores).');
+      if (!/^[A-Za-z0-9][A-Za-z0-9 _/-]{2,39}$/.test(cleanUser)) {
+        setModalError('Student login username must be 3–40 characters (letters, numbers, spaces, slashes, hyphens, or underscores).');
         return;
       }
-      if (clean.length > 0 && clean.length < 3) {
-        setModalError('Password must be at least 3 characters long.');
+      if (clean.length > 0 && clean.length < 2) {
+        setModalError('Password must be at least 2 characters long.');
         return;
       }
       if (clean.length === 0 && !passwordModal.hasExistingPassword) {
-        setModalError('Password must be at least 3 characters long.');
+        setModalError('Password must be at least 2 characters long.');
         return;
       }
     } else if (clean.length < 4) {

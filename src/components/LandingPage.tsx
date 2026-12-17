@@ -886,14 +886,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Track every milestone, grade, and classroom activity
                 </h3>
                 <p className="mt-2 text-sm text-blue-100/90 leading-relaxed">
-                  Students and parents sign in with the Student School ID (e.g. STU-10A-001) to view live exam marks, attendance streaks, homework deadlines, and fee payments.
+                  Students and parents sign in with their Admission Number (e.g. 14772 or MVA15613) and current section name as password to view marks, attendance, homework, study notes, and fee payments.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() =>
                   focusSignInWithHint(
-                    'Sign in with your assigned Student School ID (e.g. STU-10A-001) and password.'
+                    'Students and families sign in using the Admission Number as Username and current Section Name as initial Password.'
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-amber-400 text-slate-950 hover:bg-amber-300 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
@@ -1010,7 +1010,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   Complete control over classes, faculty, fees &amp; branding
                 </h3>
                 <p className="mt-2 text-sm text-blue-100/90 leading-relaxed">
-                  Enroll students across 60 sections, issue student portal credentials, issue class-wide fee invoices, monitor audit logs, and configure merchant UPI settings.
+                  Enroll students across {settings?.totalClasses ?? 96} school sections, issue student portal credentials, issue class-wide fee invoices, monitor audit logs, and configure merchant UPI settings.
                 </p>
               </div>
               <button
@@ -1054,7 +1054,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {(settings?.totalStudents ?? 0).toLocaleString()}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-blue-200/70 mt-0.5">
-                  Across {settings?.totalClasses ?? 60} sections (1A–12E)
+                  Across {settings?.totalClasses ?? 96} real school sections (Classes 1–12)
                 </div>
               </div>
               <div className="rounded-2xl border border-slate-200 dark:border-blue-400/25 bg-white/85 dark:bg-[#07184A]/72 p-4">
@@ -1202,7 +1202,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  focusSignInWithHint('Sign in with your Student School ID (e.g. STU-10A-001) to open PhonePe / GPay / UPI QR Fee Checkout.')
+                  focusSignInWithHint('Sign in with your Admission Number and current Section Name password to open PhonePe / GPay / UPI QR Fee Checkout.')
                 }
                 className="flex-1 py-2.5 px-4 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm transition-colors flex items-center justify-center gap-2"
               >

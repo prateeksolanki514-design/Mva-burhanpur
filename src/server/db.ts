@@ -3,8 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { seedDemoTeachersAnd60StudentsPerClass } from './demoSeeder';
-import { seedClass9ParadiseWing } from './seedClass9Paradise';
+import { seedWholeSchoolRealRoster } from './seedWholeSchoolRoster';
 
 function resolveWritableDataDir(): string {
   const candidates = [
@@ -972,8 +971,7 @@ export function seedDatabaseIfEmpty(): void {
   const seededSettings = db.prepare('SELECT COUNT(*) as cnt FROM school_settings').get() as { cnt: number };
   purgeLegacyParentLogins();
   if (seededClasses.cnt > 0 && seededSettings.cnt > 0) {
-    seedDemoTeachersAnd60StudentsPerClass(db, hashPassword, computeGrade);
-    seedClass9ParadiseWing(db, hashPassword, computeGrade);
+    seedWholeSchoolRealRoster(db, hashPassword, computeGrade);
     purgeLegacyParentLogins();
     return;
   }
@@ -1014,29 +1012,7 @@ export function seedDatabaseIfEmpty(): void {
       VALUES (?, 'ADMIN', ?, ?, ?, ?, NULL, 'Founder & Chairman', 'ACTIVE', ?)
     `).run('Adminmva', 'Shri Anand Prakash Chouksey (Founder & Chairman)', 'admin@mvaburhanpur.com', '+91 93025 11111', adminPassHash, nowIso);
 
-    // 3. Classes: 12 Grades x 5 Sections (A-E) = 60 Classes x 250 Students = 15,000 Students!
-    const sections = ['A', 'B', 'C', 'D', 'E'];
-    const insertClass = db.prepare(`
-      INSERT OR IGNORE INTO classes (name, section, roomNumber, classTeacherId, capacity)
-      VALUES (?, ?, ?, NULL, 260)
-    `);
-    for (let grade = 1; grade <= 12; grade++) {
-      for (let sIdx = 0; sIdx < sections.length; sIdx++) {
-        const sec = sections[sIdx];
-        const room = `${100 + grade * 10 + sIdx + 1}`;
-        insertClass.run(`Class ${grade}`, sec, room);
-      }
-    }
-
-    mapUnassignedClassesToWings();
-
-    const allClasses = db.prepare('SELECT id, name, section FROM classes ORDER BY id').all() as Array<{
-      id: number;
-      name: string;
-      section: string;
-    }>;
-
-    // 4. Subjects
+    // 3. Subjects
     const subjectSeed = [
       ['Mathematics', 'MATH-101', 'Mathematics'],
       ['Science & Robotics', 'SCI-102', 'Sciences'],
@@ -1049,181 +1025,8 @@ export function seedDatabaseIfEmpty(): void {
     for (const [name, code, dept] of subjectSeed) {
       insertSubj.run(name, code, dept);
     }
-    const allSubjects = db.prepare('SELECT id, name, code FROM subjects ORDER BY id').all() as Array<{
-      id: number;
-      name: string;
-      code: string;
-    }>;
 
-    // 5. Seed Teachers TCH-01 .. TCH-10 (TCH-01 assigned to Class 10-A!)
-    const teacherNames = [
-      'Prof. Meera Kulkarni',
-      'Mr. Rajesh Deshmukh',
-      'Mrs. Sunita Verma',
-      'Dr. Arvind Joshi',
-      'Ms. Kavita Patidar',
-      'Mr. Sanjay Tiwari',
-      'Mrs. Neha Sharma',
-      'Mr. Pradeep Rathore',
-      'Ms. Anjali Dubey',
-      'Mr. Vivek Chouhan',
-    ];
-    const findClass = (gradeNum: number, sec: string) =>
-      allClasses.find((c) => c.name === `Class ${gradeNum}` && c.section === sec)?.id ?? allClasses[0].id;
-
-    const teacherTargetClasses = [
-      findClass(10, 'A'),
-      findClass(10, 'B'),
-      findClass(9, 'A'),
-      findClass(11, 'A'),
-      findClass(12, 'A'),
-      findClass(8, 'A'),
-      findClass(7, 'A'),
-      findClass(6, 'A'),
-      findClass(5, 'A'),
-      findClass(10, 'C'),
-    ];
-
-    const insertUser = db.prepare(`
-      INSERT OR IGNORE INTO users (username, role, fullName, email, phone, passwordHash, assignedClassId, status, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
-    `);
-
-    for (let i = 0; i < 10; i++) {
-      const code = `TCH-${String(i + 1).padStart(2, '0')}`;
-      const clsId = teacherTargetClasses[i];
-      insertUser.run(
-        code,
-        'TEACHER',
-        teacherNames[i],
-        `${code.toLowerCase()}@mvaburhanpur.com`,
-        `+91 9826${String(100000 + i * 1357).slice(0, 6)}`,
-        unassignedPassHash,
-        clsId,
-        nowIso
-      );
-    }
-
-    const teacherRows = db.prepare("SELECT id, username, fullName, assignedClassId FROM users WHERE role = 'TEACHER' ORDER BY id").all() as Array<{
-      id: number;
-      username: string;
-      fullName: string;
-      assignedClassId: number;
-    }>;
-
-    const updateClassTeacher = db.prepare('UPDATE classes SET classTeacherId = ? WHERE id = ?');
-    for (const t of teacherRows) {
-      if (t.assignedClassId) {
-        updateClassTeacher.run(t.id, t.assignedClassId);
-      }
-    }
-
-    // Class-subject allocations for the hero classes
-    const insertAlloc = db.prepare('INSERT OR IGNORE INTO class_subjects (classId, subjectId, teacherId) VALUES (?, ?, ?)');
-    for (const clsId of teacherTargetClasses) {
-      allSubjects.forEach((subj, idx) => {
-        const teacher = teacherRows[idx % teacherRows.length];
-        insertAlloc.run(clsId, subj.id, teacher.id);
-      });
-    }
-
-    const class10AId = findClass(10, 'A');
-    const studentIdMap = new Map<string, number>();
-
-    // 7. Seed Exams
-    const insertExam = db.prepare(`
-      INSERT INTO exams (title, classId, subjectId, date, startTime, durationMin, roomHall, maxMarks)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const examSeeds = [
-      ['Mid-Term Assessment 2026', class10AId, allSubjects[0].id, '2026-10-12', '09:00 AM', 180, 'Block A · Hall 201', 100],
-      ['Pre-Board Examination 2026', class10AId, allSubjects[1].id, '2026-12-08', '09:00 AM', 180, 'Block A · Hall 201', 100],
-      ['Unit Test II · Mathematics', class10AId, allSubjects[0].id, '2026-12-14', '10:00 AM', 90, 'Room 201', 100],
-      ['Unit Test II · Computer Science & AI', class10AId, allSubjects[4].id, '2026-12-18', '10:00 AM', 90, 'iMac Lab 1', 100],
-    ];
-    for (const ex of examSeeds) {
-      insertExam.run(...ex);
-    }
-    const allExams = db.prepare('SELECT id, title FROM exams ORDER BY id').all() as Array<{ id: number; title: string }>;
-
-    // 8. Seed Marks for Class 10-A top 40 students across all subjects & 2 exams
-    const insertMark = db.prepare(`
-      INSERT OR IGNORE INTO marks (studentId, subjectId, examId, marksObtained, maxMarks, grade, remark, enteredBy, createdAt)
-      VALUES (?, ?, ?, ?, 100, ?, ?, ?, ?)
-    `);
-    const sampleRemarks = [
-      'Consistent analytical precision and strong problem solving.',
-      'Excellent conceptual clarity in practical lab work.',
-      'Active class participation; keep refining speed.',
-      'Outstanding presentation and neat derivations.',
-      'Good steady improvement since last unit test.',
-    ];
-
-    let mIdx = 0;
-    for (const [sCode, sRowId] of studentIdMap.entries()) {
-      for (const ex of allExams.slice(0, 2)) {
-        for (const subj of allSubjects) {
-          mIdx++;
-          const base = sCode === 'STU-10A-001' ? 88 : 72;
-          const score = Math.min(99, base + ((mIdx * 7 + subj.id * 5 + ex.id * 3) % 12));
-          insertMark.run(
-            sRowId,
-            subj.id,
-            ex.id,
-            score,
-            computeGrade(score),
-            sampleRemarks[mIdx % sampleRemarks.length],
-            teacherRows[0].id,
-            nowIso
-          );
-        }
-      }
-    }
-
-    // 9. Seed Attendance for Class 10-A top 40 students over past 14 school days
-    const insertAtt = db.prepare(`
-      INSERT OR IGNORE INTO attendance (studentId, classId, date, status, note)
-      VALUES (?, ?, ?, ?, ?)
-    `);
-    const today = new Date();
-    for (let d = 0; d < 18; d++) {
-      const dt = new Date(today);
-      dt.setDate(today.getDate() - d);
-      if (dt.getDay() === 0) continue; // skip Sundays
-      const isoDate = dt.toISOString().slice(0, 10);
-      let idx = 0;
-      for (const [, sRowId] of studentIdMap.entries()) {
-        idx++;
-        let st = 'Present';
-        let note = '';
-        if ((idx + d) % 23 === 0) {
-          st = 'Absent';
-          note = 'Medical leave submitted by parent';
-        } else if ((idx + d) % 19 === 0) {
-          st = 'Late';
-          note = 'Arrived 10 mins after morning assembly';
-        }
-        insertAtt.run(sRowId, class10AId, isoDate, st, note);
-      }
-    }
-
-    // 10. Homework, Study Notes, Notices, Events, Gallery, Timetable, Remarks, Activities, Messages, Audit Logs
-    const insertHw = db.prepare(`
-      INSERT INTO homework (classId, subjectId, teacherId, title, instructions, dueDate, priority, maxScore, attachmentName, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    insertHw.run(class10AId, allSubjects[0].id, teacherRows[0].id, 'Quadratic Equations Practice Set 4.2', 'Solve questions 1 to 15 in your class notebook and highlight discriminant cases.', '2026-12-05', 'High', 25, 'quadratic_set_4_2.pdf', nowIso);
-    insertHw.run(class10AId, allSubjects[1].id, teacherRows[1].id, 'Solar Rover Circuit Diagram & Efficiency Lab', 'Sketch the photovoltaic load circuit and record voltage output readings.', '2026-12-07', 'Medium', 20, 'solar_lab_worksheet.pdf', nowIso);
-    insertHw.run(class10AId, allSubjects[4].id, teacherRows[4].id, 'Python Data Structures & Binary Search', 'Implement iterative and recursive binary search on sorted student ID arrays.', '2026-12-09', 'High', 30, 'cs_binary_search.py', nowIso);
-
-    const insertNote = db.prepare(`
-      INSERT INTO notes (classId, subjectId, teacherId, chapter, topic, summary, fileName, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    insertNote.run(class10AId, allSubjects[0].id, teacherRows[0].id, 'Chapter 4 · Quadratics', 'Nature of Roots & Vieta Relations', 'Comprehensive formula sheet covering discriminant analysis, symmetric root functions, and CBSE board exemplar problems.', 'ch4_quadratics_master_notes.pdf', nowIso);
-    insertNote.run(class10AId, allSubjects[1].id, teacherRows[1].id, 'Chapter 11 · Electricity & Magnetism', 'Ohm’s Law, Kirchhoff Loops & Practical Circuits', 'Step-by-step solved numericals with circuit diagrams for board and foundation JEE preparation.', 'ch11_electricity_revision.pdf', nowIso);
-    insertNote.run(class10AId, allSubjects[4].id, teacherRows[4].id, 'Unit 3 · Database Management', 'SQL Indexing & Relational Normalization', 'How B-Tree indexes accelerate queries across 15,000+ school records in real-time.', 'unit3_sql_indexing.pdf', nowIso);
-
+    // 4. Notices, Events & Gallery
     const insertNotice = db.prepare(`
       INSERT INTO notices (title, description, category, priority, audience, pinned, authorName, createdAt)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -1249,51 +1052,11 @@ export function seedDatabaseIfEmpty(): void {
     insertGallery.run('Apple iMac & Autonomous Robotics Lab', 'Robotics Lab', '2026-11-22', 'Students programming autonomous vision bots at the MVA Technology Center.', '/src/assets/images/gallery_computer_lab_1796037004291.jpg', 'Ms. Kavita Patidar');
     insertGallery.run('Burhanpur Main Campus Aerial Showcase', 'Campus', '2026-11-10', 'Morning view of the Main Academic Block, Marble Dome Pavilion, West Wings, and Bus Courtyard.', '/src/assets/images/campus_aerial_1796037002865.jpg', 'Adminmva');
 
-    const rajveerId = studentIdMap.get('STU-10A-001');
-    if (rajveerId) {
-      db.prepare(`
-        INSERT INTO activities (studentId, title, date, description, mediaUrl, mediaType, uploadedBy)
-        VALUES (?, ?, ?, ?, ?, 'image', ?)
-      `).run(rajveerId, 'First Prize · Solar Robotics Working Model', '2026-11-18', 'Rajveer led Team Takshashila to 1st place in the Regional STEM Innovation Showcase.', '/src/assets/images/gallery_science_fair_1796037003790.jpg', 'Prof. Meera Kulkarni');
-
-      db.prepare(`
-        INSERT INTO remarks (studentId, teacherId, teacherName, category, priority, note, createdAt)
-        VALUES (?, ?, ?, 'Academic', 'Medium Priority', ?, ?)
-      `).run(rajveerId, teacherRows[0].id, teacherRows[0].fullName, 'Shows strong leadership in STEM lab sessions and maintains 96%+ attendance.', nowIso);
-
-      db.prepare(`
-        INSERT INTO cloud_notes (studentId, category, content, createdAt)
-        VALUES (?, 'Study', ?, ?)
-      `).run(rajveerId, 'Revise Quadratic Equations Chapter 4 and submit Robotics Lab circuit diagram before Friday.', nowIso);
-    }
-
-    // Timetable for Class 10-A (and reusable fallback)
-    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const slots = [
-      ['08:15 – 09:00', 'Mathematics', 'Prof. Meera Kulkarni', 'Room 201'],
-      ['09:00 – 09:45', 'Science & Robotics', 'Mr. Rajesh Deshmukh', 'Physics Lab'],
-      ['09:45 – 10:30', 'English Literature', 'Mrs. Sunita Verma', 'Room 201'],
-      ['10:45 – 11:30', 'Computer Science & AI', 'Ms. Kavita Patidar', 'iMac Lab 1'],
-      ['11:30 – 12:15', 'Social Studies', 'Dr. Arvind Joshi', 'Room 201'],
-      ['12:15 – 01:00', 'Hindi Sahitya', 'Mr. Sanjay Tiwari', 'Room 201'],
-    ];
-    const insertTt = db.prepare(`
-      INSERT INTO timetable (classId, dayOfWeek, periodNo, timeSlot, subjectName, teacherName, room)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-    days.forEach((day, dIdx) => {
-      slots.forEach((slot, pIdx) => {
-        const rotated = slots[(pIdx + dIdx) % slots.length];
-        insertTt.run(class10AId, day, pIdx + 1, slot[0], rotated[1], rotated[2], rotated[3]);
-      });
-    });
-
-    // Initial Audit Logs
     const insertAudit = db.prepare(`
       INSERT INTO audit_logs (actorUsername, actorRole, action, target, details, createdAt)
       VALUES (?, ?, ?, ?, ?, ?)
     `);
-    insertAudit.run('Adminmva', 'ADMIN', 'DATABASE_BOOTSTRAP', 'School Structure', 'Initialized 60 classes (1A–12E), 6 subjects, and 10 faculty accounts (0 students).', nowIso);
+    insertAudit.run('Adminmva', 'ADMIN', 'DATABASE_BOOTSTRAP', 'School Structure', 'Initialized campus settings, wings, and academic subjects.', nowIso);
     insertAudit.run('Adminmva', 'ADMIN', 'NOTICE_PINNED', 'Winter Term PTM', 'Pinned Winter Term Parent–Teacher Meeting circular for All Users.', nowIso);
 
     db.exec('COMMIT');
@@ -1304,8 +1067,7 @@ export function seedDatabaseIfEmpty(): void {
     throw err;
   }
 
-  seedDemoTeachersAnd60StudentsPerClass(db, hashPassword, computeGrade);
-  seedClass9ParadiseWing(db, hashPassword, computeGrade);
+  seedWholeSchoolRealRoster(db, hashPassword, computeGrade);
   purgeLegacyParentLogins();
 }
 

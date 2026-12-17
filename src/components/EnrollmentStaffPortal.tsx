@@ -388,16 +388,16 @@ export const EnrollmentStaffPortal: React.FC<EnrollmentStaffPortalProps> = ({
     setCredError('');
     const cleanUsername = credUsername.trim();
     const cleanPass = credPassword.trim();
-    if (!/^[A-Za-z0-9_-]{3,40}$/.test(cleanUsername)) {
-      setCredError('Login username must be 3–40 characters (letters, numbers, hyphens, or underscores).');
+    if (!/^[A-Za-z0-9][A-Za-z0-9 _/-]{2,39}$/.test(cleanUsername)) {
+      setCredError('Login username must be 3–40 characters (letters, numbers, spaces, slashes, hyphens, or underscores).');
       return;
     }
-    if (cleanPass.length > 0 && cleanPass.length < 4) {
-      setCredError('Password must be at least 4 characters long.');
+    if (cleanPass.length > 0 && cleanPass.length < 2) {
+      setCredError('Password must be at least 2 characters long.');
       return;
     }
     if (cleanPass.length === 0 && !credModalStudent.hasPortalPassword) {
-      setCredError('Please enter a password (minimum 4 characters) for this student.');
+      setCredError('Please enter a password (minimum 2 characters) for this student.');
       return;
     }
     setCredSaving(true);
@@ -2388,7 +2388,7 @@ export const EnrollmentStaffPortal: React.FC<EnrollmentStaffPortalProps> = ({
                   required
                   value={credUsername}
                   onChange={(e) => setCredUsername(e.target.value)}
-                  placeholder="e.g. STU-10A-001"
+                  placeholder="e.g. 14772 or MVA15613"
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono"
                 />
                 <p className="text-[11px] text-slate-400 mt-1">

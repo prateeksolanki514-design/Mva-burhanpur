@@ -54,6 +54,55 @@ export function resolveAttachmentHref(url?: string | null, forceDownload = false
   return resolved;
 }
 
+function triggerAnchorDownload(href: string, fileName?: string): void {
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = fileName && fileName.trim() ? fileName.trim() : 'download';
+  a.rel = 'noopener noreferrer';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+const MAX_BLOB_DOWNLOAD_BYTES = 150 * 1024 * 1024; // 150 MB
+
+export async function downloadPortalAttachment(
+  url?: string | null,
+  fileName?: string | null,
+  sizeBytes?: number | null
+): Promise<void> {
+  const raw = String(url || '').trim();
+  if (!isSafeFileHref(raw)) {
+    throw new Error('Attachment URL is not available.');
+  }
+  const cleanName = String(fileName || '').trim() || 'download';
+  if (raw.startsWith('blob:')) {
+    triggerAnchorDownload(raw, cleanName);
+    return;
+  }
+
+  const downloadHref = resolveAttachmentHref(raw, true);
+  if (Number(sizeBytes || 0) > MAX_BLOB_DOWNLOAD_BYTES) {
+    triggerAnchorDownload(downloadHref, cleanName);
+    return;
+  }
+
+  const res = await apiFetch(downloadHref, { method: 'GET' });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody?.error || `Could not download file (HTTP ${res.status}).`);
+  }
+
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    triggerAnchorDownload(objectUrl, cleanName);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+  }
+}
+
 export async function uploadLargeFile(
   file: File,
   options?: {

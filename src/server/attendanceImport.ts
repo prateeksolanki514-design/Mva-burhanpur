@@ -88,34 +88,53 @@ function normalizeDate(raw: string): string | null {
 function normalizeStatus(raw: string): ParsedAttendanceRow['status'] | null {
   const v = String(raw || '').trim().toLowerCase().replace(/[._-]+/g, ' ');
   const map: Record<string, ParsedAttendanceRow['status']> = {
-    p: 'Present', present: 'Present', pr: 'Present', yes: 'Present', '✓': 'Present',
-    a: 'Absent', absent: 'Absent', ab: 'Absent', no: 'Absent', '✗': 'Absent',
-    l: 'Late', late: 'Late',
-    e: 'Excused', excused: 'Excused', leave: 'Excused', medical: 'Excused',
-    h: 'Holiday', holiday: 'Holiday',
+    p: 'Present', pr: 'Present', present: 'Present', presents: 'Present',
+    yes: 'Present', y: 'Present', '1': 'Present', true: 'Present', t: 'Present',
+    '✓': 'Present', '✔': 'Present', attended: 'Present', 'p/a': 'Present',
+    a: 'Absent', ab: 'Absent', absent: 'Absent', no: 'Absent', n: 'Absent',
+    '0': 'Absent', false: 'Absent', f: 'Absent', '✗': 'Absent', '✘': 'Absent',
+    x: 'Absent', notpresent: 'Absent',
+    l: 'Late', late: 'Late', tardy: 'Late', 'late arrival': 'Late',
+    e: 'Excused', excused: 'Excused', leave: 'Excused', 'on leave': 'Excused',
+    medical: 'Excused', od: 'Excused', 'on duty': 'Excused', approved: 'Excused',
+    h: 'Holiday', holiday: 'Holiday', off: 'Holiday',
   };
   if (map[v]) return map[v];
   return VALID_STATUSES.find((s) => s.toLowerCase() === v) || null;
 }
 
 function columnsFor(header: string[], includeStudent: boolean) {
-  const idxOf = (re: RegExp, fallback: number) => {
-    const i = header.findIndex((c) => re.test(c));
+  const norm = header.map((c) => String(c || '').trim().toLowerCase());
+  const find = (re: RegExp, exclude: number[] = [], fallback = -1) => {
+    const i = norm.findIndex((c, idx) => !exclude.includes(idx) && re.test(c));
     return i >= 0 ? i : fallback;
   };
-  if (includeStudent) {
-    return {
-      studentCol: idxOf(/student|school\s?id|schoolid|lms|admission|roll|username|name|s\.?id/i, 0),
-      dateCol: idxOf(/date|day/i, 1),
-      statusCol: idxOf(/status|attendance|present/i, 2),
-      noteCol: idxOf(/note|remark|comment|reason/i, 3),
-    };
-  }
-  return {
-    dateCol: idxOf(/date|day/i, 0),
-    statusCol: idxOf(/status|attendance|present|remark/i, 1),
-    noteCol: idxOf(/note|remark|comment|reason/i, 2),
-  };
+  // Date must be resolved first so a column such as "Attendance Date" is not
+  // mistaken for the status column (both contain the word "attendance").
+  const dateCol = find(/date|day/, [], includeStudent ? 1 : 0);
+  const isDateLike = (idx: number) => idx === dateCol || /date|day/.test(norm[idx] || '');
+
+  const studentCol = includeStudent
+    ? (() => {
+        const idRe = /student\s*(id|code|no|number)|school\s*id|schoolid|lms|admission|roll|username|s\.?id/i;
+        const byId = norm.findIndex((c, idx) => !isDateLike(idx) && idRe.test(c));
+        return byId >= 0 ? byId : find(/student|name/i, [dateCol], 0);
+      })()
+    : -1;
+
+  const statusCol = (() => {
+    const statusRe = /status|attendance|present|absent/i;
+    const i = norm.findIndex(
+      (c, idx) => !isDateLike(idx) && idx !== studentCol && statusRe.test(c)
+    );
+    return i >= 0 ? i : find(statusRe, [dateCol, studentCol], includeStudent ? 2 : 1);
+  })();
+
+  const noteCol = find(/note|remark|comment|reason/i, [dateCol, studentCol, statusCol], includeStudent ? 3 : 2);
+
+  return includeStudent
+    ? { studentCol, dateCol, statusCol, noteCol }
+    : { dateCol, statusCol, noteCol };
 }
 
 function findHeaderRow(rows: string[][], includeStudent: boolean): number {

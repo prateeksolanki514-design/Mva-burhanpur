@@ -54,7 +54,7 @@ import { StudentFeeCheckoutModal } from './StudentFeeCheckoutModal';
 import { BulkActionBar } from './BulkActionBar';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FileAttachmentPill, LargeFileUploader } from './LargeFileUploader';
-import { UploadedFileResult, formatFileSize, resolveAttachmentHref } from '../lib/fileUploadClient';
+import { UploadedFileResult, downloadPortalAttachment, formatFileSize, isSafeFileHref, resolveAttachmentHref } from '../lib/fileUploadClient';
 import { MvaCampusGuideView } from './MvaCampusGuideView';
 import { ChronosphereStudentPanel } from './ChronosphereFeedbackSection';
 import { PortalLayout, NavTab } from './PortalLayout';
@@ -548,10 +548,15 @@ export const FamilyPortal: React.FC<FamilyPortalProps> = ({
   };
 
   const student = overview?.student;
+  const activeStudentClassId =
+    student?.classId ??
+    linkedStudents.find((s) => s.id === selectedStudentId)?.classId ??
+    linkedStudents[0]?.classId;
   const marks: MarkRecord[] = overview?.marks || [];
   const attendance = overview?.attendance || [];
   const fees: FeeInvoice[] = overview?.fees || [];
   const homework = overview?.homework || [];
+  const overviewNotes = overview?.notes || [];
   const remarks = overview?.remarks || [];
   const chronosphereFeedback: ChronosphereFeedbackItem[] = overview?.chronosphereFeedback || [];
   const activities = overview?.activities || [];
@@ -928,11 +933,15 @@ export const FamilyPortal: React.FC<FamilyPortalProps> = ({
               </div>
               <div className="text-[11px] text-slate-400 mt-1">{attStats.present} / {attStats.total} school days</div>
             </div>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('homework')}
+              className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 hover:border-[#1E3A8A] dark:hover:border-amber-400 transition-colors"
+            >
               <div className="text-xs text-slate-500">Upcoming Homework</div>
               <div className="mt-1 text-2xl font-bold font-mono tabular-nums">{homework.length}</div>
-              <div className="text-[11px] text-slate-400 mt-1">Active tasks due</div>
-            </div>
+              <div className="text-[11px] text-[#1E3A8A] dark:text-amber-400 font-medium mt-1">Open &amp; download tasks →</div>
+            </button>
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5">
               <div className="text-xs text-slate-500">Due Fee Balance</div>
               <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
@@ -1037,6 +1046,148 @@ export const FamilyPortal: React.FC<FamilyPortalProps> = ({
               </div>
             </div>
           </div>
+
+          {(homework.length > 0 || overviewNotes.length > 0) && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold flex items-center gap-1.5">
+                    <BookOpen className="w-4 h-4 text-[#1E3A8A] dark:text-amber-400" />
+                    <span>Latest Homework Downloads</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('homework')}
+                    className="text-xs font-semibold text-[#1E3A8A] dark:text-amber-400 hover:underline"
+                  >
+                    View All
+                  </button>
+                </div>
+                {homework.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {homework.slice(0, 4).map((h: any) => (
+                      <div
+                        key={h.id}
+                        className="rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-[#1E3A8A] dark:text-amber-400">
+                            {h.subjectName} · Due {h.dueDate}
+                          </div>
+                          <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{h.title}</div>
+                          {h.attachmentName && (
+                            <div className="text-[11px] font-mono text-slate-500 truncate">
+                              {h.attachmentName}
+                              {Number(h.attachmentSize || 0) > 0 ? ` (${formatFileSize(h.attachmentSize)})` : ''}
+                            </div>
+                          )}
+                        </div>
+                        {(isSafeFileHref(h.attachmentUrl) || h.attachmentName) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isSafeFileHref(h.attachmentUrl)) {
+                                void downloadPortalAttachment(h.attachmentUrl, h.attachmentName || h.title, h.attachmentSize);
+                              } else {
+                                const rawName = String(h.attachmentName || `${h.subjectName}_${h.title}`).trim();
+                                const finalName = rawName.endsWith('.txt') ? rawName : `${rawName}.txt`;
+                                const blob = new Blob(
+                                  [
+                                    `Subject: ${h.subjectName}\nTitle: ${h.title}\nDue Date: ${h.dueDate}\nTeacher: ${h.teacherName}\n\nInstructions:\n${h.instructions}\n`,
+                                  ],
+                                  { type: 'text/plain;charset=utf-8' }
+                                );
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = finalName;
+                                document.body.appendChild(a);
+                                a.click();
+                                document.body.removeChild(a);
+                                window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-[11px] font-semibold shrink-0 hover:opacity-90"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download</span>
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">No homework posted yet.</p>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold flex items-center gap-1.5">
+                    <FileText className="w-4 h-4 text-[#1E3A8A] dark:text-amber-400" />
+                    <span>Latest Study Notes</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('notes')}
+                    className="text-xs font-semibold text-[#1E3A8A] dark:text-amber-400 hover:underline"
+                  >
+                    View All
+                  </button>
+                </div>
+                {overviewNotes.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {overviewNotes.slice(0, 4).map((n: any) => (
+                      <div
+                        key={n.id}
+                        className="rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-[#1E3A8A] dark:text-amber-400">
+                            {n.subjectName} · {n.chapter}
+                          </div>
+                          <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{n.topic}</div>
+                          <div className="text-[11px] font-mono text-slate-500 truncate">
+                            {n.fileName}
+                            {Number(n.fileSize || 0) > 0 ? ` (${formatFileSize(n.fileSize)})` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isSafeFileHref(n.fileUrl)) {
+                              void downloadPortalAttachment(n.fileUrl, n.fileName || n.topic, n.fileSize);
+                            } else {
+                              const rawName = String(n.fileName || n.topic || 'study_notes').trim();
+                              const finalName = rawName.endsWith('.txt') ? rawName : `${rawName}.txt`;
+                              const blob = new Blob(
+                                [`${n.subjectName} · ${n.chapter} — ${n.topic}\n\n${n.summary}\n`],
+                                { type: 'text/plain;charset=utf-8' }
+                              );
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = finalName;
+                              document.body.appendChild(a);
+                              a.click();
+                              document.body.removeChild(a);
+                              window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-[11px] font-semibold shrink-0 hover:opacity-90"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">No study notes uploaded yet.</p>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1413,16 +1564,14 @@ export const FamilyPortal: React.FC<FamilyPortalProps> = ({
                         </span>
                         <div className="flex flex-wrap items-center gap-2">
                           {hasFile && (
-                            <a
-                              href={resolveAttachmentHref(video.mediaUrl, true)}
-                              download={video.fileName || true}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                            <button
+                              type="button"
+                              onClick={() => void downloadPortalAttachment(video.mediaUrl, video.fileName || video.title || 'performance_video', video.sizeBytes)}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
                             >
                               <Download className="w-3.5 h-3.5" />
                               <span>Download Video</span>
-                            </a>
+                            </button>
                           )}
                           {hasWeb && (
                             <a
@@ -2409,7 +2558,7 @@ export const FamilyPortal: React.FC<FamilyPortalProps> = ({
         <HomeworkAndNotesView
           user={user}
           mode="homework"
-          classId={student?.classId}
+          classId={activeStudentClassId}
           classes={classes}
           allowManage={previewMode}
         />
@@ -2418,7 +2567,7 @@ export const FamilyPortal: React.FC<FamilyPortalProps> = ({
         <HomeworkAndNotesView
           user={user}
           mode="notes"
-          classId={student?.classId}
+          classId={activeStudentClassId}
           classes={classes}
           allowManage={previewMode}
         />
@@ -2428,7 +2577,7 @@ export const FamilyPortal: React.FC<FamilyPortalProps> = ({
       )}
       {activeTab === 'timetable' && (
         <TimetableView
-          classId={student?.classId}
+          classId={activeStudentClassId}
           user={user}
           classes={classes}
           allowManage={previewMode}
