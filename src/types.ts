@@ -356,13 +356,32 @@ export interface FeeInvoice {
   verifiedAt?: string | null;
 }
 
+export interface MessageContact {
+  id: number;
+  username: string;
+  role: UserRole;
+  fullName: string;
+  designation?: string;
+  department?: string;
+  assignedClassId?: number | null;
+  className?: string | null;
+  wingId?: number | null;
+  wingName?: string | null;
+  subjects?: string;
+  isMyClassTeacher?: boolean;
+  isMyWing?: boolean;
+}
+
 export interface MessageItem {
   id: number;
   senderId: number;
   recipientId: number;
   senderName: string;
   senderRole: UserRole;
+  senderUsername?: string;
   recipientName?: string;
+  recipientRole?: UserRole;
+  recipientUsername?: string;
   subject: string;
   body: string;
   attachmentName?: string;

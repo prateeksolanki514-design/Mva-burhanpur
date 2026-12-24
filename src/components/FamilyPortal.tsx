@@ -575,21 +575,21 @@ export const FamilyPortal: React.FC<FamilyPortalProps> = ({
   );
 
   const avgPercentage = useMemo(() => {
-    if (!filteredMarks.length) return student?.avgScore || 89.4;
+    if (!filteredMarks.length) return Number(student?.avgScore ?? 0);
     const sum = filteredMarks.reduce((acc, m) => acc + Number(m.percentage || 0), 0);
     return Number((sum / filteredMarks.length).toFixed(1));
   }, [filteredMarks, student]);
 
   const highestSubject = useMemo(() => {
-    if (!filteredMarks.length) return 'Mathematics';
+    if (!filteredMarks.length) return '—';
     return [...filteredMarks].sort((a, b) => b.percentage - a.percentage)[0].subjectName;
   }, [filteredMarks]);
 
   const attStats = useMemo(() => {
-    const total = attendance.length || 14;
-    const present = attendance.filter((a: any) => a.status === 'Present' || a.status === 'Late').length || 13;
+    const total = attendance.length;
+    const present = attendance.filter((a: any) => a.status === 'Present' || a.status === 'Late').length;
     const absent = attendance.filter((a: any) => a.status === 'Absent').length;
-    const rate = Number(((present / Math.max(1, total)) * 100).toFixed(1));
+    const rate = total > 0 ? Number(((present / total) * 100).toFixed(1)) : 0;
     return { total, present, absent, rate };
   }, [attendance]);
 

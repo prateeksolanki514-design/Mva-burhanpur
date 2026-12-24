@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Calendar as CalendarIcon,
+  Check,
+  CheckCheck,
   Clock,
   Download,
   FileText,
@@ -12,6 +14,8 @@ import {
   Pin,
   Plus,
   Printer,
+  Reply,
+  Search,
   Send,
   Trash2,
   Upload,
@@ -24,6 +28,7 @@ import {
   ExamItem,
   GalleryItem,
   HomeworkItem,
+  MessageContact,
   MessageItem,
   NoticeItem,
   StudyNoteItem,
@@ -1858,64 +1863,287 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
   );
 };
 
-export const MessagesView: React.FC<{ user: AuthUser }> = () => {
+export const MessagesView: React.FC<{ user: AuthUser }> = ({ user }) => {
   const [messages, setMessages] = useState<MessageItem[]>([]);
-  const [contacts, setContacts] = useState<Array<{ id: number; username: string; fullName: string; role: string }>>([]);
+  const [contacts, setContacts] = useState<MessageContact[]>([]);
+  const [extraContacts, setExtraContacts] = useState<MessageContact[]>([]);
   const [recipientId, setRecipientId] = useState('');
+  const [recipientSearch, setRecipientSearch] = useState('');
+  const [recipientRoleFilter, setRecipientRoleFilter] = useState<
+    'ALL' | 'MY_SCOPE' | 'TEACHER' | 'LEADERSHIP' | 'STUDENT'
+  >('ALL');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [attachedFile, setAttachedFile] = useState<UploadedFileResult | null>(null);
   const [uploadingFile, setUploadingFile] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
+  const [sendSuccess, setSendSuccess] = useState('');
+  const [messageBoxTab, setMessageBoxTab] = useState<'ALL' | 'INBOX' | 'SENT'>('ALL');
+  const [messageSearch, setMessageSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [confirmState, setConfirmState] = useState<{ mode: 'single' | 'bulk'; item?: MessageItem } | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const composerRef = useRef<HTMLFormElement | null>(null);
+  const bodyInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const load = async () => {
     const res = await apiFetch('/api/messages');
     if (res.ok) {
       const data = await res.json();
       setMessages(data.messages || []);
-      setContacts(data.contacts || []);
-      if (!recipientId && data.contacts?.length) {
-        setRecipientId(String(data.contacts[0].id));
+      const loadedContacts: MessageContact[] = data.contacts || [];
+      setContacts(loadedContacts);
+      if (!recipientId && loadedContacts.length > 0) {
+        setRecipientId(String(loadedContacts[0].id));
       }
     }
   };
+
   useEffect(() => {
     load();
   }, []);
 
+  // For faculty/staff/admin searching across all 3,900+ students school-wide
+  useEffect(() => {
+    const q = recipientSearch.trim();
+    if (user.role === 'STUDENT' || q.length < 2) {
+      setExtraContacts([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiFetch(`/api/messages/contacts?q=${encodeURIComponent(q)}`);
+        if (res.ok && !cancelled) {
+          const d = await res.json();
+          setExtraContacts(d.contacts || []);
+        }
+      } catch {
+        // non-fatal
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [recipientSearch, user.role]);
+
+  const mergedContacts = useMemo(() => {
+    const byId = new Map<number, MessageContact>();
+    for (const c of contacts) byId.set(c.id, c);
+    for (const c of extraContacts) {
+      if (!byId.has(c.id)) byId.set(c.id, c);
+    }
+    return Array.from(byId.values());
+  }, [contacts, extraContacts]);
+
+  const teacherCount = useMemo(
+    () => mergedContacts.filter((c) => c.role === 'TEACHER').length,
+    [mergedContacts]
+  );
+  const leadershipCount = useMemo(
+    () => mergedContacts.filter((c) => c.role === 'WING_HEAD' || c.role === 'ADMIN').length,
+    [mergedContacts]
+  );
+  const studentContactCount = useMemo(
+    () => mergedContacts.filter((c) => c.role === 'STUDENT').length,
+    [mergedContacts]
+  );
+  const myScopeCount = useMemo(
+    () => mergedContacts.filter((c) => c.isMyClassTeacher || c.isMyWing).length,
+    [mergedContacts]
+  );
+
+  const filteredContacts = useMemo(() => {
+    const q = recipientSearch.trim().toLowerCase();
+    return mergedContacts.filter((c) => {
+      if (recipientRoleFilter === 'MY_SCOPE' && !c.isMyClassTeacher && !c.isMyWing) return false;
+      if (recipientRoleFilter === 'TEACHER' && c.role !== 'TEACHER') return false;
+      if (recipientRoleFilter === 'LEADERSHIP' && c.role !== 'WING_HEAD' && c.role !== 'ADMIN') return false;
+      if (recipientRoleFilter === 'STUDENT' && c.role !== 'STUDENT') return false;
+      if (!q) return true;
+      const hay = `${c.fullName} ${c.username} ${c.role} ${c.designation || ''} ${c.department || ''} ${c.className || ''} ${c.wingName || ''} ${c.subjects || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [mergedContacts, recipientSearch, recipientRoleFilter]);
+
+  useEffect(() => {
+    if (filteredContacts.length === 0) return;
+    const stillVisible = filteredContacts.some((c) => String(c.id) === recipientId);
+    if (!stillVisible) {
+      setRecipientId(String(filteredContacts[0].id));
+    }
+  }, [filteredContacts, recipientId]);
+
+  const selectedContact = useMemo(
+    () => mergedContacts.find((c) => String(c.id) === recipientId) || null,
+    [mergedContacts, recipientId]
+  );
+
+  const quickPickContacts = useMemo(() => {
+    const picks: Array<{ label: string; contact: MessageContact }> = [];
+    const myClassTeacher = mergedContacts.find((c) => c.role === 'TEACHER' && c.isMyClassTeacher);
+    if (myClassTeacher) picks.push({ label: 'My Class Teacher', contact: myClassTeacher });
+    const myWingHead =
+      mergedContacts.find((c) => c.role === 'WING_HEAD' && c.isMyWing) ||
+      mergedContacts.find((c) => c.role === 'WING_HEAD');
+    if (myWingHead) picks.push({ label: myWingHead.wingName ? `${myWingHead.wingName} Head` : 'Wing Head', contact: myWingHead });
+    const admin = mergedContacts.find((c) => c.role === 'ADMIN');
+    if (admin) picks.push({ label: 'Principal / Admin', contact: admin });
+    return picks;
+  }, [mergedContacts]);
+
+  const formatContactOptionLabel = (c: MessageContact) => {
+    const parts: string[] = [];
+    if (c.isMyClassTeacher) parts.push('★ Your Class Teacher:');
+    parts.push(c.fullName);
+    if (c.role === 'TEACHER') {
+      if (c.className) parts.push(`· ${c.className}`);
+      else if (c.designation) parts.push(`· ${c.designation}`);
+      if (c.wingName) parts.push(`(${c.wingName})`);
+      if (c.subjects) parts.push(`· ${c.subjects}`);
+    } else if (c.role === 'WING_HEAD') {
+      parts.push(`· ${c.designation || 'Wing Head'}${c.wingName ? ` (${c.wingName})` : ''}`);
+    } else if (c.role === 'ADMIN') {
+      parts.push(`· ${c.designation || 'School Administration'}`);
+    } else if (c.role === 'STUDENT') {
+      parts.push(`· Student${c.className ? ` (${c.className})` : ''}`);
+    } else {
+      parts.push(`· ${c.role.replace('_', ' ')}`);
+    }
+    parts.push(`[${c.username}]`);
+    return parts.join(' ');
+  };
+
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!recipientId || !body.trim() || uploadingFile) return;
-    await apiFetch('/api/messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        recipientId: Number(recipientId),
-        subject,
-        body,
-        attachmentName: attachedFile?.fileName || '',
-        attachmentUrl: attachedFile?.url || '',
-        attachmentSize: attachedFile?.sizeBytes || 0,
-        attachmentMime: attachedFile?.mimeType || '',
-      }),
-    });
-    setSubject('');
-    setBody('');
-    setAttachedFile(null);
-    load();
+    if (!recipientId || (!body.trim() && !attachedFile) || uploadingFile || sending) return;
+    setSendError('');
+    setSendSuccess('');
+    setSending(true);
+    try {
+      const res = await apiFetch('/api/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipientId: Number(recipientId),
+          subject: subject.trim() || 'Portal Message',
+          body: body.trim(),
+          attachmentName: attachedFile?.fileName || '',
+          attachmentUrl: attachedFile?.url || '',
+          attachmentSize: attachedFile?.sizeBytes || 0,
+          attachmentMime: attachedFile?.mimeType || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSendError(data.error || 'Could not send message. Please try again.');
+        return;
+      }
+      const targetName = selectedContact?.fullName || 'recipient';
+      setSubject('');
+      setBody('');
+      setAttachedFile(null);
+      setSendSuccess(`Message sent to ${targetName}.`);
+      setTimeout(() => setSendSuccess(''), 4000);
+      await load();
+    } catch (err: any) {
+      setSendError(err?.message || 'Network error while sending message.');
+    } finally {
+      setSending(false);
+    }
   };
+
+  const handleMarkRead = async (msgId: number) => {
+    const res = await apiFetch(`/api/messages/${msgId}/read`, { method: 'PATCH' });
+    if (res.ok) {
+      const d = await res.json().catch(() => ({}));
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, readAt: d.readAt || new Date().toISOString() } : m))
+      );
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    const res = await apiFetch('/api/messages/read-all', { method: 'POST' });
+    if (res.ok) {
+      const now = new Date().toISOString();
+      setMessages((prev) =>
+        prev.map((m) => (m.recipientId === user.id && !m.readAt ? { ...m, readAt: now } : m))
+      );
+    }
+  };
+
+  const handleReply = (m: MessageItem) => {
+    const isIncoming = m.recipientId === user.id;
+    const targetId = isIncoming ? m.senderId : m.recipientId;
+    const targetName = isIncoming ? m.senderName : m.recipientName || 'Recipient';
+    const targetRole = isIncoming ? m.senderRole : m.recipientRole || 'TEACHER';
+    const targetUsername = isIncoming ? m.senderUsername || '' : m.recipientUsername || '';
+
+    if (!mergedContacts.some((c) => c.id === targetId)) {
+      setExtraContacts((prev) => [
+        ...prev,
+        {
+          id: targetId,
+          username: targetUsername || String(targetId),
+          fullName: targetName,
+          role: targetRole,
+        },
+      ]);
+    }
+    setRecipientRoleFilter('ALL');
+    setRecipientSearch('');
+    setRecipientId(String(targetId));
+    const cleanSub = String(m.subject || 'Portal Message').trim();
+    setSubject(/^re:/i.test(cleanSub) ? cleanSub : `Re: ${cleanSub}`);
+    if (isIncoming && !m.readAt) {
+      handleMarkRead(m.id);
+    }
+    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setTimeout(() => bodyInputRef.current?.focus(), 200);
+  };
+
+  const inboxCount = useMemo(
+    () => messages.filter((m) => m.recipientId === user.id).length,
+    [messages, user.id]
+  );
+  const unreadCount = useMemo(
+    () => messages.filter((m) => m.recipientId === user.id && !m.readAt).length,
+    [messages, user.id]
+  );
+  const sentCount = useMemo(
+    () => messages.filter((m) => m.senderId === user.id).length,
+    [messages, user.id]
+  );
+
+  const visibleMessages = useMemo(() => {
+    const q = messageSearch.trim().toLowerCase();
+    return messages.filter((m) => {
+      if (messageBoxTab === 'INBOX' && m.recipientId !== user.id) return false;
+      if (messageBoxTab === 'SENT' && m.senderId !== user.id) return false;
+      if (!q) return true;
+      const hay = `${m.senderName} ${m.recipientName || ''} ${m.subject} ${m.body} ${m.attachmentName || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [messages, messageBoxTab, messageSearch, user.id]);
 
   const toggleSelect = (id: number) =>
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   const toggleSelectAll = () =>
-    setSelectedIds((prev) => (prev.length === messages.length ? [] : messages.map((m) => m.id)));
+    setSelectedIds((prev) =>
+      visibleMessages.length > 0 && visibleMessages.every((m) => prev.includes(m.id))
+        ? prev.filter((id) => !visibleMessages.some((m) => m.id === id))
+        : Array.from(new Set([...prev, ...visibleMessages.map((m) => m.id)]))
+    );
 
   const executeDelete = async () => {
     if (!confirmState) return;
     setDeleting(true);
+    setSendError('');
     try {
       if (confirmState.mode === 'single' && confirmState.item) {
         const res = await apiFetch(`/api/messages/${confirmState.item.id}`, { method: 'DELETE' });
@@ -1923,6 +2151,9 @@ export const MessagesView: React.FC<{ user: AuthUser }> = () => {
           setSelectedIds((prev) => prev.filter((id) => id !== confirmState.item!.id));
           setConfirmState(null);
           await load();
+        } else {
+          const d = await res.json().catch(() => ({}));
+          setSendError(d.error || 'Could not delete message.');
         }
       } else if (confirmState.mode === 'bulk' && selectedIds.length > 0) {
         const res = await apiFetch('/api/messages/bulk-delete', {
@@ -1934,6 +2165,9 @@ export const MessagesView: React.FC<{ user: AuthUser }> = () => {
           setSelectedIds([]);
           setConfirmState(null);
           await load();
+        } else {
+          const d = await res.json().catch(() => ({}));
+          setSendError(d.error || 'Could not delete selected messages.');
         }
       }
     } finally {
@@ -1947,63 +2181,174 @@ export const MessagesView: React.FC<{ user: AuthUser }> = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Parent–Teacher Communication</h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Direct, audited messaging between families and faculty
+            Direct messaging across all {teacherCount} campus teachers, Wing Heads, and school leadership
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            printStructuredReport(null, {
-              title: 'Parent–Teacher Communication Transcript',
-              badge: 'MESSAGE RECORD',
-              subtitle: `Total Messages: ${messages.length}`,
-              tables: [
-                {
-                  columns: [
-                    { label: 'Date & Time' },
-                    { label: 'From → To' },
-                    { label: 'Subject' },
-                    { label: 'Message' },
-                  ],
-                  rows: messages.map((m) => [
-                    new Date(m.createdAt).toLocaleString(),
-                    `${m.senderName} (${m.senderRole}) → ${m.recipientName || 'Recipient'}`,
-                    m.subject || '—',
-                    m.body,
-                  ]),
-                },
-              ],
-            })
-          }
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs font-semibold hover:border-[#1E3A8A] shrink-0 self-start sm:self-auto"
-        >
-          <Printer className="w-3.5 h-3.5" />
-          <span>Print Messages</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              onClick={handleMarkAllRead}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              <span>Mark All Read ({unreadCount})</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              printStructuredReport(null, {
+                title: 'Parent–Teacher Communication Transcript',
+                badge: 'MESSAGE RECORD',
+                subtitle: `Total Messages: ${messages.length}`,
+                tables: [
+                  {
+                    columns: [
+                      { label: 'Date & Time' },
+                      { label: 'From → To' },
+                      { label: 'Subject' },
+                      { label: 'Message' },
+                    ],
+                    rows: messages.map((m) => [
+                      new Date(m.createdAt).toLocaleString(),
+                      `${m.senderName} (${m.senderRole}) → ${m.recipientName || 'Recipient'}`,
+                      m.subject || '—',
+                      m.body,
+                    ]),
+                  },
+                ],
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs font-semibold hover:border-[#1E3A8A]"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Print Messages</span>
+          </button>
+        </div>
       </div>
 
       <form
+        ref={composerRef}
         onSubmit={send}
         className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 space-y-3"
       >
-        <div className="text-sm font-bold flex items-center gap-2">
-          <MessageSquare className="w-4 h-4 text-[#1E3A8A] dark:text-amber-400" />
-          <span>New Message</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-bold flex items-center gap-2">
+            <MessageSquare className="w-4 h-4 text-[#1E3A8A] dark:text-amber-400" />
+            <span>New Message</span>
+          </div>
+          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            {teacherCount} Teachers · {leadershipCount} Wing Heads &amp; Admin
+            {studentContactCount > 0 ? ` · ${studentContactCount} Students` : ''}
+          </span>
         </div>
+
+        {/* Role / Scope filter pills + Quick Pick */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'ALL' as const, label: `All (${mergedContacts.length})` },
+            ...(myScopeCount > 0
+              ? [{ id: 'MY_SCOPE' as const, label: `My Class & Wing (${myScopeCount})` }]
+              : []),
+            { id: 'TEACHER' as const, label: `All Teachers (${teacherCount})` },
+            { id: 'LEADERSHIP' as const, label: `Wing Heads & Admin (${leadershipCount})` },
+            ...(user.role !== 'STUDENT'
+              ? [{ id: 'STUDENT' as const, label: `Students (${studentContactCount})` }]
+              : []),
+          ].map((pill) => (
+            <button
+              key={pill.id}
+              type="button"
+              onClick={() => setRecipientRoleFilter(pill.id)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors border ${
+                recipientRoleFilter === pill.id
+                  ? 'bg-[#1E3A8A] text-white border-[#1E3A8A] dark:bg-amber-400 dark:text-slate-950 dark:border-amber-400'
+                  : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-[#1E3A8A]'
+              }`}
+            >
+              {pill.label}
+            </button>
+          ))}
+        </div>
+
+        {quickPickContacts.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-slate-500 font-medium mr-1">Quick Pick:</span>
+            {quickPickContacts.map((qp) => (
+              <button
+                key={qp.contact.id}
+                type="button"
+                onClick={() => {
+                  setRecipientRoleFilter('ALL');
+                  setRecipientSearch('');
+                  setRecipientId(String(qp.contact.id));
+                }}
+                className={`px-2.5 py-1 rounded-lg border font-medium transition-colors ${
+                  String(qp.contact.id) === recipientId
+                    ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A] dark:border-amber-400 dark:bg-amber-950/30 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {qp.label}: {qp.contact.fullName}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-[11px] font-medium text-slate-500 mb-1">Recipient</label>
+          <div className="space-y-2">
+            <label className="block text-[11px] font-medium text-slate-500">
+              Search &amp; Select Recipient ({filteredContacts.length} matching)
+            </label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+              <input
+                type="text"
+                value={recipientSearch}
+                onChange={(e) => setRecipientSearch(e.target.value)}
+                placeholder={
+                  user.role === 'STUDENT'
+                    ? 'Filter teachers by name, class, section, wing, or ID...'
+                    : 'Search teacher, student, class, wing, or ID...'
+                }
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-7 py-1.5 text-xs"
+              />
+              {recipientSearch && (
+                <button
+                  type="button"
+                  onClick={() => setRecipientSearch('')}
+                  className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
+                  aria-label="Clear recipient search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
             <select
               value={recipientId}
               onChange={(e) => setRecipientId(e.target.value)}
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
             >
-              {contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.fullName} ({c.username})
-                </option>
-              ))}
+              {filteredContacts.length === 0 ? (
+                <option value="">No matching recipients found</option>
+              ) : (
+                filteredContacts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {formatContactOptionLabel(c)}
+                  </option>
+                ))
+              )}
             </select>
+            {selectedContact && (
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">{selectedContact.fullName}</span>
+                {selectedContact.designation && <span>· {selectedContact.designation}</span>}
+                {selectedContact.className && <span>· {selectedContact.className}</span>}
+                {selectedContact.wingName && <span>· {selectedContact.wingName}</span>}
+                {selectedContact.subjects && <span>· Teaches: {selectedContact.subjects}</span>}
+              </div>
+            )}
           </div>
           <div>
             <label className="block text-[11px] font-medium text-slate-500 mb-1">Subject</label>
@@ -2011,19 +2356,21 @@ export const MessagesView: React.FC<{ user: AuthUser }> = () => {
               type="text"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
-              placeholder="e.g. Homework follow-up / PTM slot"
+              placeholder="e.g. Homework follow-up / PTM slot / Attendance query"
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
             />
           </div>
         </div>
+
         <textarea
+          ref={bodyInputRef}
           rows={3}
-          required
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          placeholder="Message..."
+          placeholder="Write your message..."
           className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
         />
+
         <LargeFileUploader
           contextTag="message-attachment"
           value={attachedFile}
@@ -2032,22 +2379,68 @@ export const MessagesView: React.FC<{ user: AuthUser }> = () => {
           compact
           label="Attach Document / Spreadsheet / File (Optional, Max 3 GB)"
         />
+
+        {sendError && (
+          <div className="rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300">
+            {sendError}
+          </div>
+        )}
+        {sendSuccess && (
+          <div className="rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            {sendSuccess}
+          </div>
+        )}
+
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={uploadingFile}
+            disabled={uploadingFile || sending || !recipientId || (!body.trim() && !attachedFile)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-60"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>{uploadingFile ? 'Uploading File...' : 'Send Message'}</span>
+            <span>{uploadingFile ? 'Uploading File...' : sending ? 'Sending...' : 'Send Message'}</span>
           </button>
         </div>
       </form>
 
+      {/* Inbox / Sent Filter + Message Search */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'ALL' as const, label: `All (${messages.length})` },
+            { id: 'INBOX' as const, label: `Inbox (${inboxCount}${unreadCount > 0 ? ` · ${unreadCount} unread` : ''})` },
+            { id: 'SENT' as const, label: `Sent (${sentCount})` },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setMessageBoxTab(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                messageBoxTab === tab.id
+                  ? 'bg-[#1E3A8A] text-white border-[#1E3A8A] dark:bg-amber-400 dark:text-slate-950 dark:border-amber-400'
+                  : 'bg-white dark:bg-[#0F172A] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-[#1E3A8A]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className="relative w-full sm:w-64">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+          <input
+            type="text"
+            value={messageSearch}
+            onChange={(e) => setMessageSearch(e.target.value)}
+            placeholder="Search conversations..."
+            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] pl-8 pr-3 py-1.5 text-xs"
+          />
+        </div>
+      </div>
+
       <BulkActionBar
-        totalCount={messages.length}
+        totalCount={visibleMessages.length}
         selectedCount={selectedIds.length}
-        allSelected={messages.length > 0 && selectedIds.length === messages.length}
+        allSelected={visibleMessages.length > 0 && visibleMessages.every((m) => selectedIds.includes(m.id))}
         onToggleSelectAll={toggleSelectAll}
         onClearSelection={() => setSelectedIds([])}
         onBulkDelete={() => setConfirmState({ mode: 'bulk' })}
@@ -2055,44 +2448,112 @@ export const MessagesView: React.FC<{ user: AuthUser }> = () => {
       />
 
       <div className="space-y-3">
-        {messages.map((m) => (
-          <div key={m.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-4 flex items-start gap-3">
-            <input
-              type="checkbox"
-              checked={selectedIds.includes(m.id)}
-              onChange={() => toggleSelect(m.id)}
-              aria-label={`Select message ${m.subject || m.id}`}
-              className="mt-1 rounded border-slate-300 dark:border-slate-600 accent-[#1E3A8A]"
-            />
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                <span>
-                  <strong className="text-slate-900 dark:text-white">{m.senderName}</strong> ({m.senderRole}) →{' '}
-                  {m.recipientName || 'Recipient'}
-                </span>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="font-mono text-[11px]">{new Date(m.createdAt).toLocaleString()}</span>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmState({ mode: 'single', item: m })}
-                    className="p-1 rounded text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                    title="Delete Message"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+        {visibleMessages.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] p-8 text-center text-xs text-slate-500">
+            No messages found in this view. Select any teacher or contact above to start a conversation.
+          </div>
+        ) : (
+          visibleMessages.map((m) => {
+            const isIncoming = m.recipientId === user.id;
+            const isUnread = isIncoming && !m.readAt;
+            return (
+              <div
+                key={m.id}
+                className={`rounded-2xl border p-4 flex items-start gap-3 transition-colors ${
+                  isUnread
+                    ? 'border-[#1E3A8A]/40 dark:border-amber-400/40 bg-blue-50/40 dark:bg-amber-950/10'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A]'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={selectedIds.includes(m.id)}
+                  onChange={() => toggleSelect(m.id)}
+                  aria-label={`Select message ${m.subject || m.id}`}
+                  className="mt-1 rounded border-slate-300 dark:border-slate-600 accent-[#1E3A8A]"
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          isIncoming
+                            ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300'
+                            : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {isIncoming ? 'Received' : 'Sent'}
+                      </span>
+                      {isUnread && (
+                        <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-bold uppercase">
+                          Unread
+                        </span>
+                      )}
+                      <span>
+                        <strong className="text-slate-900 dark:text-white">{m.senderName}</strong> ({m.senderRole}) →{' '}
+                        <strong className="text-slate-900 dark:text-white">{m.recipientName || 'Recipient'}</strong>
+                        {m.recipientRole ? ` (${m.recipientRole})` : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!isIncoming && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+                          {m.readAt ? (
+                            <>
+                              <CheckCheck className="w-3.5 h-3.5 text-emerald-500" />
+                              <span className="text-emerald-600 dark:text-emerald-400">Read</span>
+                            </>
+                          ) : (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Delivered</span>
+                            </>
+                          )}
+                        </span>
+                      )}
+                      <span className="font-mono text-[11px]">{new Date(m.createdAt).toLocaleString()}</span>
+                      {isUnread && (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkRead(m.id)}
+                          className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300 hover:border-[#1E3A8A]"
+                          title="Mark as Read"
+                        >
+                          Mark Read
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleReply(m)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-[#1E3A8A] dark:text-amber-400 hover:bg-blue-50 dark:hover:bg-slate-800"
+                        title="Reply"
+                      >
+                        <Reply className="w-3 h-3" />
+                        <span>Reply</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmState({ mode: 'single', item: m })}
+                        className="p-1 rounded text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                        title="Delete Message"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="text-sm font-bold mt-1.5">{m.subject}</div>
+                  {m.body && <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed whitespace-pre-wrap">{m.body}</p>}
+                  <FileAttachmentPill
+                    name={m.attachmentName}
+                    url={m.attachmentUrl}
+                    size={m.attachmentSize}
+                    mime={m.attachmentMime}
+                  />
                 </div>
               </div>
-              <div className="text-sm font-bold mt-1">{m.subject}</div>
-              <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">{m.body}</p>
-              <FileAttachmentPill
-                name={m.attachmentName}
-                url={m.attachmentUrl}
-                size={m.attachmentSize}
-                mime={m.attachmentMime}
-              />
-            </div>
-          </div>
-        ))}
+            );
+          })
+        )}
       </div>
 
       <ConfirmDialog

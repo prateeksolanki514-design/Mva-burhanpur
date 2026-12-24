@@ -786,7 +786,7 @@ const PORTAL_TOOL_DECLARATIONS: FunctionDeclaration[] = [
     parameters: {
       type: Type.OBJECT,
       properties: {
-        query: { type: Type.STRING, description: 'Student School ID like STU-10A-001 or student full/partial name.' },
+        query: { type: Type.STRING, description: 'Student Admission Number / School ID (e.g. 14772 or MVA15613) or student full/partial name.' },
       },
       required: ['query'],
     },
@@ -1189,7 +1189,7 @@ ${websiteExcerptLines}
 
 COMPLETE APP FEATURES & WORKFLOWS KNOWLEDGE BASE:
 1. **Authentication & Cloud Storage**:
-   - **School ID Sign In** (SQLite + JWT): Role-based accounts for Admin, Wing Head, Enrollment Staff, Fee Staff, Class Teachers (\`TCH-01\`..\`TCH-60\`), and Students & Families (\`STU-...\`). Separate Parent logins and Parent Enrollment were removed — parents access all of their child's academic, attendance, homework, fee, and Chronosphere records directly through the Student Login (\`STU-...\`). Includes self-service Change Password inside Profile & Forgot Password request workflow on the Sign In card.
+   - **School ID Sign In** (SQLite + JWT): Role-based accounts for Admin, Wing Head, Enrollment Staff, Fee Staff, Class Teachers (\`TCH-01\`..\`TCH-96\`), and Students & Families (via Student Admission Number). Separate Parent logins and Parent Enrollment were removed — parents access all of their child's academic, attendance, homework, fee, and Chronosphere records directly through the Student Login. Includes self-service Change Password inside Profile & Forgot Password request workflow on the Sign In card.
    - **Continue with Google (Cloud Firestore DB)**: Firebase Authentication + Cloud Firestore workspace (\`CloudPortal\`) synced with 4 sections (Cloud Students DB, Cloud Fee Ledger, Cloud Notices, Profile & Cloud Notes) plus a 1-click "School ID Sign In" switch button.
 2. **Wing Head Portal (All-Editable Wing Leadership Hub — 12 Sections)**:
    - Wing Heads oversee all classes, teachers, students, and academics inside their building wing (Mantra 1-5, Petal 6-8, Paradise 9-10 Boys, Divine 6-12 Girls, Udaan 11-12 Boys).
@@ -1506,10 +1506,10 @@ function buildAppConciergeReply(
   if (asksParentLoginRemoved) {
     sections.push(
       localizedText(lang, {
-        en: `No Separate Parent Login Required:\n- Separate Parent logins (PAR-...) and Parent Enrollment have been removed from Admin, Wing Head, and Enrollment portals.\n- Parents view all of their child's attendance, exam marks, homework, 3 GB study notes, Chronosphere feedback, teacher messages, notices, and pay fees by signing in directly with their child's Student School ID (e.g. STU-10A-001).\n- Guardian contact info (Father/Mother name & phone) continues to be stored inside each student's profile in Student Directory.`,
-        hi: `अलग पैरेंट लॉगिन हटा दिया गया है:\n- एडमिन, विंग हेड और एनरोलमेंट पोर्टल से अलग Parent Login और Parent Enrollment हटा दिए गए हैं।\n- माता-पिता अपने बच्चे की उपस्थिति, अंक, होमवर्क, 3 GB नोट्स, क्रोनोस्फीयर फीडबैक, संदेश और फीस भुगतान सीधे Student School ID (जैसे STU-10A-001) से लॉगिन करके देख सकते हैं।`,
-        mr: `स्वतंत्र पालक लॉगिन काढून टाकले आहे:\n- अॅडमिन, विंग हेड आणि नावनोंदणी पोर्टलमधून वेगळे Parent Login व Parent Enrollment काढून टाकले आहेत.\n- पालक आपल्या मुलाच्या Student School ID (उदा. STU-10A-001) द्वारे लॉगिन करून उपस्थिती, गुण, गृहपाठ, नोट्स व शुल्क भरणा पाहू शकतात.`,
-        hinglish: `Separate Parent Login Hata Diya Gaya Hai:\n- Admin, Wing Head aur Enrollment portal se alag Parent Login aur Parent Enrollment remove kar diye gaye hain.\n- Parents apne bachche ke Student School ID (jaise STU-10A-001) se directly login karke attendance, marks, homework, notes, messages aur fee payment sab kuch dekh sakte hain.`,
+        en: `No Separate Parent Login Required:\n- Separate Parent logins (PAR-...) and Parent Enrollment have been removed from Admin, Wing Head, and Enrollment portals.\n- Parents view all of their child's attendance, exam marks, homework, 3 GB study notes, Chronosphere feedback, teacher messages, notices, and pay fees by signing in directly with their child's Student Admission Number (e.g. 14772 or MVA15613).\n- Guardian contact info (Father/Mother name & phone) continues to be stored inside each student's profile in Student Directory.`,
+        hi: `अलग पैरेंट लॉगिन हटा दिया गया है:\n- एडमिन, विंग हेड और एनरोलमेंट पोर्टल से अलग Parent Login और Parent Enrollment हटा दिए गए हैं।\n- माता-पिता अपने बच्चे की उपस्थिति, अंक, होमवर्क, 3 GB नोट्स, क्रोनोस्फीयर फीडबैक, संदेश और फीस भुगतान सीधे Student Admission Number (जैसे 14772) से लॉगिन करके देख सकते हैं।`,
+        mr: `स्वतंत्र पालक लॉगिन काढून टाकले आहे:\n- अॅडमिन, विंग हेड आणि नावनोंदणी पोर्टलमधून वेगळे Parent Login व Parent Enrollment काढून टाकले आहेत.\n- पालक आपल्या मुलाच्या Student Admission Number (उदा. 14772) द्वारे लॉगिन करून उपस्थिती, गुण, गृहपाठ, नोट्स व शुल्क भरणा पाहू शकतात.`,
+        hinglish: `Separate Parent Login Hata Diya Gaya Hai:\n- Admin, Wing Head aur Enrollment portal se alag Parent Login aur Parent Enrollment remove kar diye gaye hain.\n- Parents apne bachche ke Student Admission Number (jaise 14772) se directly login karke attendance, marks, homework, notes, messages aur fee payment sab kuch dekh sakte hain.`,
       })
     );
   }
@@ -1807,7 +1807,7 @@ function buildAppConciergeReply(
         en: 'Live Portal Database Counts',
         hi: 'लाइव पोर्टल डेटाबेस आंकड़े',
         hinglish: 'Live Portal Database Counts',
-      })}:\n- Enrolled Students: ${counts.students.toLocaleString('en-IN')} across ${counts.classes} classes (60 students per section)\n- Class Teachers: ${counts.teachers} (${counts.homeroomsAssigned}/${counts.classes} classes assigned)\n- Campus Wings: ${counts.wings} (${counts.wingHeads} Wing Heads)\n- Academic Records: ${counts.marks.toLocaleString('en-IN')} Marks · ${counts.attendance.toLocaleString('en-IN')} Attendance logs · ${counts.chronosphereEntries.toLocaleString('en-IN')} Chronosphere entries\n- Active Notices: ${counts.notices} | Scheduled Events: ${counts.events}`
+      })}:\n- Enrolled Students: ${counts.students.toLocaleString('en-IN')} across ${counts.classes} active class sections\n- Class Teachers: ${counts.teachers} (${counts.homeroomsAssigned}/${counts.classes} sections assigned)\n- Campus Wings: ${counts.wings} (${counts.wingHeads} Wing Heads)\n- Academic Records: ${counts.marks.toLocaleString('en-IN')} Marks · ${counts.attendance.toLocaleString('en-IN')} Attendance logs · ${counts.chronosphereEntries.toLocaleString('en-IN')} Chronosphere entries\n- Active Notices: ${counts.notices} | Scheduled Events: ${counts.events}`
     );
   }
 
@@ -1816,9 +1816,9 @@ function buildAppConciergeReply(
     const activeGuide = getRoleGuide(role, workspaceMode);
     sections.push(
       localizedText(lang, {
-        en: `Portal Sign-In & Cloud Workspace (${activeGuide.title}):\n- School ID Login: Enter your assigned Username / School ID and Password (Students & Families sign in using the child's Student School ID from Enrollment Staff or Class Teacher — no separate Parent login needed; Teachers get theirs from Wing Head or Admin; Staff/Wing Heads get theirs from Admin).\n- Google Cloud Sign-In: Click "Continue with Google (Cloud Firestore DB)" to use the Cloud Workspace (4 synced Cloud sections), with a 1-click switch back to School ID Sign In.\n- Forgot Password: Click "Forgot password?" on the Sign In card (or ask me "Open Reset Password").`,
-        hi: `पोर्टल लॉगिन व क्लाउड साइन-इन:\n- School ID लॉगिन: छात्र और माता-पिता सीधे बच्चे की Student School ID (जैसे STU-10A-001) व पासवर्ड से लॉगिन करते हैं (अलग पैरेंट लॉगिन की ज़रूरत नहीं); शिक्षकों को Wing Head या Admin से ID/पासवर्ड मिलता है।\n- Google क्लाउड लॉगिन: Cloud Firestore Workspace खोलने के लिए "Continue with Google (Cloud Firestore DB)" दबाएं।\n- पासवर्ड रीसेट: लॉगिन कार्ड पर "Forgot password?" चुनें।`,
-        hinglish: `Portal Sign In & Google Cloud Login:\n- School ID Login: Students aur Parents dono Student School ID (jaise STU-10A-001) aur password se login karte hain (alag Parent login nahi chahiye); Teachers ko Wing Head ya Admin se ID/Password milta hai.\n- Google Cloud Workspace: Cloud Firestore DB ke liye "Continue with Google (Cloud Firestore DB)" button use karein.\n- Forgot Password: Login card par "Forgot password?" use karein.`,
+        en: `Portal Sign-In & Cloud Workspace (${activeGuide.title}):\n- School ID Login: Enter your assigned Admission Number / Username and Password (Students & Families sign in using the child's Admission Number with the current section name as initial password — no separate Parent login needed; Teachers get theirs from Wing Head or Admin; Staff/Wing Heads get theirs from Admin).\n- Google Cloud Sign-In: Click "Continue with Google (Cloud Firestore DB)" to use the Cloud Workspace (4 synced Cloud sections), with a 1-click switch back to School ID Sign In.\n- Forgot Password: Click "Forgot password?" on the Sign In card (or ask me "Open Reset Password").`,
+        hi: `पोर्टल लॉगिन व क्लाउड साइन-इन:\n- School ID लॉगिन: छात्र और माता-पिता सीधे बच्चे के Admission Number (जैसे 14772) व पासवर्ड (वर्तमान सेक्शन नाम) से लॉगिन करते हैं (अलग पैरेंट लॉगिन की ज़रूरत नहीं); शिक्षकों को Wing Head या Admin से ID/पासवर्ड मिलता है।\n- Google क्लाउड लॉगिन: Cloud Firestore Workspace खोलने के लिए "Continue with Google (Cloud Firestore DB)" दबाएं।\n- पासवर्ड रीसेट: लॉगिन कार्ड पर "Forgot password?" चुनें।`,
+        hinglish: `Portal Sign In & Google Cloud Login:\n- School ID Login: Students aur Parents dono Student Admission Number (jaise 14772) aur password (current section name) se login karte hain (alag Parent login nahi chahiye); Teachers ko Wing Head ya Admin se ID/Password milta hai.\n- Google Cloud Workspace: Cloud Firestore DB ke liye "Continue with Google (Cloud Firestore DB)" button use karein.\n- Forgot Password: Login card par "Forgot password?" use karein.`,
       })
     );
   }

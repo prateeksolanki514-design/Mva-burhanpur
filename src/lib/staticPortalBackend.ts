@@ -124,6 +124,23 @@ interface PersistedOverlay {
   deletedChronosphereIds: number[];
   activities: InternalActivity[];
   deletedActivityIds: number[];
+  performanceVideos: Array<{
+    id: number;
+    studentId: number;
+    classId: number;
+    title: string;
+    description: string;
+    date: string;
+    mediaUrl: string;
+    webUrl: string;
+    mediaType: 'video';
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    uploadedBy: string;
+    uploadedById: number;
+    createdAt: string;
+  }>;
   cloudNotes: InternalCloudNote[];
   deletedCloudNoteIds: number[];
   homework: HomeworkItem[];
@@ -992,6 +1009,7 @@ function createInitialOverlay(): PersistedOverlay {
     deletedChronosphereIds: [],
     activities: [],
     deletedActivityIds: [],
+    performanceVideos: [],
     cloudNotes: [],
     deletedCloudNoteIds: [],
     homework,
@@ -1048,6 +1066,7 @@ function getState(): PersistedOverlay {
         const parsed = JSON.parse(raw) as PersistedOverlay;
         if (!parsed.editedTimetable) parsed.editedTimetable = {};
         if (!Array.isArray(parsed.deletedTimetableIds)) parsed.deletedTimetableIds = [];
+        if (!Array.isArray(parsed.performanceVideos)) parsed.performanceVideos = [];
         if (Array.isArray(parsed.users)) {
           parsed.users = parsed.users.filter((u) => (u.role as string) !== 'PARENT');
         }
@@ -3796,6 +3815,66 @@ export async function handleStaticPortalRequest(
     return jsonResponse({ ok: true, count: records.length });
   }
 
+  if (method === 'POST' && (pathname === '/api/teacher/attendance/import' || /^\/api\/teacher\/students\/\d+\/attendance\/import$/.test(pathname))) {
+    const isSingle = pathname.includes('/students/');
+    const targetSid = isSingle ? Number(pathname.split('/')[4]) : 0;
+    const cid = Number(body.classId || currentUser.assignedClassId || 1);
+    const rawB64 = String(body.contentBase64 || '');
+    const decoded = rawB64 ? atob(rawB64) : '';
+    const lines = decoded.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const allStudents = getAllStudents(state);
+    let imported = 0;
+    let skipped = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const cols = lines[i].split(/[,\t;]/).map((c) => c.trim().replace(/^"|"$/g, ''));
+      if (i === 0 && /date|status|student/i.test(cols.join(' '))) continue;
+      let stu = isSingle ? allStudents.find((s) => s.id === targetSid) : undefined;
+      let date = '';
+      let statusRaw = '';
+      let note = '';
+      if (isSingle) {
+        [date, statusRaw, note = ''] = cols;
+      } else {
+        const [sidKey, d, sRaw, n = ''] = cols;
+        date = d || '';
+        statusRaw = sRaw || '';
+        note = n;
+        stu = allStudents.find(
+          (s) =>
+            (s.classId === cid || isStudentLinkedToClassByShiftStatic(state, s.id, cid)) &&
+            (s.schoolId.toUpperCase() === (sidKey || '').toUpperCase() || String(s.rollNumber) === sidKey)
+        );
+      }
+      const normStatus = /absent|^a$/i.test(statusRaw)
+        ? 'Absent'
+        : /late|^l$/i.test(statusRaw)
+        ? 'Late'
+        : /excused|^e$/i.test(statusRaw)
+        ? 'Excused'
+        : /holiday|^h$/i.test(statusRaw)
+        ? 'Holiday'
+        : /present|^p$/i.test(statusRaw)
+        ? 'Present'
+        : null;
+      if (!stu || !date || !normStatus) {
+        skipped++;
+        continue;
+      }
+      state.attendanceOverrides[`${stu.id}:${date}`] = {
+        id: state.nextId++,
+        studentId: stu.id,
+        classId: stu.classId,
+        date,
+        status: normStatus,
+        note,
+      };
+      imported++;
+    }
+    cachedBaseAttendanceTodayCount = null;
+    saveState(state);
+    return jsonResponse({ ok: true, imported, skipped, errors: [], format: 'CSV' });
+  }
+
   if (method === 'GET' && pathname === '/api/teacher/marks') {
     const cid =
       currentUser.role === 'TEACHER'
@@ -4200,6 +4279,73 @@ export async function handleStaticPortalRequest(
     return jsonResponse({ ok: true });
   }
 
+  if (method === 'GET' && /^\/api\/students\/\d+\/performance-videos$/.test(pathname)) {
+    const sid = Number(pathname.split('/')[3]);
+    if (!canAccessStudentStatic(state, currentUser, sid)) {
+      return jsonResponse({ error: 'You are not authorized to view this student record.' }, 403);
+    }
+    return jsonResponse({
+      videos: state.performanceVideos.filter((v) => v.studentId === sid),
+    });
+  }
+
+  if (method === 'POST' && /^\/api\/teacher\/students\/\d+\/performance-videos$/.test(pathname)) {
+    const sid = Number(pathname.split('/')[4]);
+    if (currentUser.role !== 'ADMIN' && !canAccessStudentStatic(state, currentUser, sid)) {
+      return jsonResponse({ error: 'You are not authorized to add performance videos for this student.' }, 403);
+    }
+    const st = getAllStudents(state).find((s) => s.id === sid);
+    if (!st) return jsonResponse({ error: 'Student not found.' }, 404);
+    const title = String(body.title || '').trim();
+    if (!title) return jsonResponse({ error: 'A performance video title is required.' }, 400);
+    const vid = {
+      id: state.nextId++,
+      studentId: sid,
+      classId: st.classId,
+      title,
+      description: String(body.description || '').trim(),
+      date: String(body.date || new Date().toISOString().slice(0, 10)).trim(),
+      mediaUrl: String(body.mediaUrl || '').trim(),
+      webUrl: String(body.webUrl || '').trim(),
+      mediaType: 'video' as const,
+      fileName: String(body.fileName || '').trim(),
+      mimeType: String(body.mimeType || 'video/mp4').trim(),
+      sizeBytes: Number(body.sizeBytes || 0) || 0,
+      uploadedBy: currentUser.fullName,
+      uploadedById: currentUser.id,
+      createdAt: new Date().toISOString(),
+    };
+    state.performanceVideos.unshift(vid);
+    saveState(state);
+    return jsonResponse({ ok: true, id: vid.id });
+  }
+
+  if (method === 'PUT' && /^\/api\/teacher\/performance-videos\/\d+$/.test(pathname)) {
+    const id = Number(pathname.split('/').pop());
+    const idx = state.performanceVideos.findIndex((v) => v.id === id);
+    if (idx < 0) return jsonResponse({ error: 'Performance video not found.' }, 404);
+    state.performanceVideos[idx] = {
+      ...state.performanceVideos[idx],
+      title: String(body.title ?? state.performanceVideos[idx].title).trim(),
+      description: String(body.description ?? state.performanceVideos[idx].description).trim(),
+      date: String(body.date ?? state.performanceVideos[idx].date).trim(),
+      mediaUrl: String(body.mediaUrl ?? state.performanceVideos[idx].mediaUrl).trim(),
+      webUrl: String(body.webUrl ?? state.performanceVideos[idx].webUrl).trim(),
+      fileName: String(body.fileName ?? state.performanceVideos[idx].fileName).trim(),
+      mimeType: String(body.mimeType ?? state.performanceVideos[idx].mimeType).trim(),
+      sizeBytes: Number(body.sizeBytes ?? state.performanceVideos[idx].sizeBytes) || 0,
+    };
+    saveState(state);
+    return jsonResponse({ ok: true });
+  }
+
+  if (method === 'DELETE' && /^\/api\/teacher\/performance-videos\/\d+$/.test(pathname)) {
+    const id = Number(pathname.split('/').pop());
+    state.performanceVideos = state.performanceVideos.filter((v) => v.id !== id);
+    saveState(state);
+    return jsonResponse({ ok: true });
+  }
+
   // ---- Student Overview & Cloud Notes ----
   if (method === 'GET' && /^\/api\/students\/\d+\/overview$/.test(pathname)) {
     const sid = Number(pathname.split('/')[3]);
@@ -4229,6 +4375,7 @@ export async function handleStaticPortalRequest(
       remarks: getRemarksForStudent(state, st),
       chronosphereFeedback: allChrono,
       activities: getActivitiesForStudent(state, st),
+      performanceVideos: state.performanceVideos.filter((v) => v.studentId === sid),
       cloudNotes: getCloudNotesForStudent(state, st),
       notices: state.notices.slice(0, 10),
       timetable: allTt,
@@ -4369,6 +4516,59 @@ export async function handleStaticPortalRequest(
     });
     saveState(state);
     return jsonResponse({ deleted: ids.size, deletedCount: ids.size, ok: true });
+  }
+
+  if (method === 'POST' && /^\/api\/teacher\/students\/\d+\/fees$/.test(pathname)) {
+    const sid = Number(pathname.split('/')[4]);
+    const st = getAllStudents(state).find((s) => s.id === sid);
+    if (!st) return jsonResponse({ error: 'Student not found' }, 404);
+    const fee: FeeInvoice = {
+      id: state.nextId++,
+      studentId: st.id,
+      studentSchoolId: st.schoolId,
+      studentName: st.fullName,
+      className: st.className,
+      title: String(body.title || 'Tuition Fee'),
+      category: body.category || 'Tuition',
+      amount: Number(body.amount || 0),
+      dueDate: String(body.dueDate || '2026-12-20'),
+      status: body.status || 'Pending',
+      receiptNumber: null,
+      utrRef: null,
+      paymentMethod: null,
+      payerName: null,
+      payerMobile: null,
+      paidAt: null,
+    };
+    state.fees.unshift(fee);
+    saveState(state);
+    return jsonResponse({ ok: true, id: fee.id, fee });
+  }
+
+  if (method === 'PUT' && /^\/api\/teacher\/fees\/\d+$/.test(pathname)) {
+    const fid = Number(pathname.split('/').pop());
+    const fee = getAllFees(state).find((f) => f.id === fid);
+    if (!fee) return jsonResponse({ error: 'Fee invoice not found' }, 404);
+    const nextPatch: Partial<FeeInvoice> = {
+      title: body.title ?? fee.title,
+      category: body.category ?? fee.category,
+      amount: body.amount !== undefined ? Number(body.amount) : fee.amount,
+      dueDate: body.dueDate ?? fee.dueDate,
+      status: body.status ?? fee.status,
+    };
+    const idx = state.fees.findIndex((f) => f.id === fid);
+    if (idx >= 0) state.fees[idx] = { ...state.fees[idx], ...nextPatch };
+    else state.editedFees[fid] = { ...(state.editedFees[fid] || {}), ...nextPatch };
+    saveState(state);
+    return jsonResponse({ ok: true });
+  }
+
+  if (method === 'DELETE' && /^\/api\/teacher\/fees\/\d+$/.test(pathname)) {
+    const fid = Number(pathname.split('/').pop());
+    state.fees = state.fees.filter((f) => f.id !== fid);
+    if (!state.deletedFeeIds.includes(fid)) state.deletedFeeIds.push(fid);
+    saveState(state);
+    return jsonResponse({ ok: true });
   }
 
   if (method === 'POST' && /^\/api\/admin\/fees\/\d+\/reconcile$/.test(pathname)) {
@@ -5003,32 +5203,125 @@ export async function handleStaticPortalRequest(
     return jsonResponse({ deleted: ids.size, deletedCount: ids.size, ok: true });
   }
 
-  if (method === 'GET' && pathname === '/api/messages') {
+  if (method === 'GET' && (pathname === '/api/messages' || pathname === '/api/messages/contacts')) {
+    const q = String(parsedUrl.searchParams.get('q') || '').trim().toLowerCase();
+    const classById = new Map<number, ClassItem>(state.classes.map((c) => [c.id, c]));
+    const wingById = new Map<number, WingItem>(state.wings.map((w) => [w.id, w]));
+    const allContacts = state.users
+      .filter((u) => u.id !== currentUser.id && u.status === 'ACTIVE')
+      .filter((u) =>
+        currentUser.role === 'STUDENT'
+          ? u.role === 'TEACHER' || u.role === 'WING_HEAD' || u.role === 'ADMIN'
+          : true
+      )
+      .map(({ passwordDigest: _d, ...r }) => {
+        const cls = r.assignedClassId ? classById.get(r.assignedClassId) : undefined;
+        const resolvedWingId = r.wingId || cls?.wingId || null;
+        const wing = resolvedWingId ? wingById.get(resolvedWingId) : undefined;
+        const clsName = cls
+          ? cls.section && cls.name.toLowerCase() !== cls.section.toLowerCase()
+            ? `${cls.name} - ${cls.section}`
+            : cls.name
+          : r.assignedClassName || '';
+        return {
+          ...r,
+          className: clsName,
+          wingId: resolvedWingId,
+          wingName: r.wingName || wing?.name || '',
+          isMyClassTeacher:
+            currentUser.role === 'STUDENT' &&
+            r.role === 'TEACHER' &&
+            Boolean(currentUser.assignedClassId && r.assignedClassId === currentUser.assignedClassId),
+          isMyWing: Boolean(currentUser.wingId && resolvedWingId === currentUser.wingId),
+        };
+      })
+      .filter((c) => {
+        if (!q) return true;
+        return `${c.fullName} ${c.username} ${c.role} ${c.designation || ''} ${c.department || ''} ${c.className || ''} ${c.wingName || ''}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) => {
+        if (a.isMyClassTeacher !== b.isMyClassTeacher) return a.isMyClassTeacher ? -1 : 1;
+        const rank = (role: string) => (role === 'TEACHER' ? 1 : role === 'WING_HEAD' ? 2 : role === 'ADMIN' ? 3 : 4);
+        const ra = rank(a.role);
+        const rb = rank(b.role);
+        if (ra !== rb) return ra - rb;
+        return a.fullName.localeCompare(b.fullName);
+      });
+
+    if (pathname === '/api/messages/contacts') {
+      return jsonResponse({ contacts: allContacts });
+    }
     const mine = state.messages.filter((m) => m.senderId === currentUser.id || m.recipientId === currentUser.id);
     return jsonResponse({
       messages: mine.length > 0 ? mine : state.messages.slice(0, 15),
-      contacts: state.users.filter((u) => u.id !== currentUser.id).slice(0, 80).map(({ passwordDigest: _d, ...r }) => r),
+      contacts: allContacts,
     });
   }
   if (method === 'POST' && pathname === '/api/messages') {
+    const recipient = state.users.find((u) => u.id === Number(body.recipientId || 0));
+    if (!recipient) {
+      return jsonResponse({ error: 'Selected recipient was not found.' }, 404);
+    }
+    const cleanBody = String(body.body || '').trim();
+    const cleanAttachUrl = String(body.attachmentUrl || '').trim();
+    if (!cleanBody && !cleanAttachUrl) {
+      return jsonResponse({ error: 'Please enter a message or attach a file.' }, 400);
+    }
+    const now = new Date().toISOString();
     const msg: MessageItem = {
       id: state.nextId++,
       senderId: currentUser.id,
-      recipientId: Number(body.recipientId || 1),
+      recipientId: recipient.id,
       senderName: currentUser.fullName,
       senderRole: currentUser.role,
-      subject: String(body.subject || ''),
-      body: String(body.body || ''),
+      senderUsername: currentUser.username,
+      recipientName: recipient.fullName,
+      recipientRole: recipient.role,
+      recipientUsername: recipient.username,
+      subject: String(body.subject || '').trim() || 'Portal Message',
+      body: cleanBody,
       attachmentName: String(body.attachmentName || ''),
-      attachmentUrl: String(body.attachmentUrl || ''),
+      attachmentUrl: cleanAttachUrl,
       attachmentSize: Number(body.attachmentSize || 0),
       attachmentMime: String(body.attachmentMime || ''),
-      createdAt: new Date().toISOString(),
+      createdAt: now,
       readAt: null,
     };
     state.messages.unshift(msg);
+    state.notifications.unshift({
+      id: state.nextId++,
+      userId: recipient.id,
+      title: `New message from ${currentUser.fullName}`,
+      body: `${msg.subject} — ${cleanBody.slice(0, 120) || 'Attachment'}`,
+      category: 'Messages',
+      targetTab: 'messages',
+      isRead: false,
+      createdAt: now,
+    });
     saveState(state);
-    return jsonResponse(msg);
+    return jsonResponse({ id: msg.id, ok: true, message: msg });
+  }
+  if (method === 'PATCH' && /^\/api\/messages\/\d+\/read$/.test(pathname)) {
+    const id = Number(pathname.split('/')[3]);
+    const now = new Date().toISOString();
+    const msg = state.messages.find((m) => m.id === id && m.recipientId === currentUser.id);
+    if (msg && !msg.readAt) msg.readAt = now;
+    saveState(state);
+    return jsonResponse({ ok: true, readAt: now });
+  }
+  if (method === 'POST' && pathname === '/api/messages/read-all') {
+    const now = new Date().toISOString();
+    let updatedCount = 0;
+    state.messages.forEach((m) => {
+      if (m.recipientId === currentUser.id && !m.readAt) {
+        m.readAt = now;
+        updatedCount++;
+      }
+    });
+    saveState(state);
+    return jsonResponse({ ok: true, updatedCount });
   }
   if (method === 'DELETE' && /^\/api\/messages\/\d+$/.test(pathname)) {
     const id = Number(pathname.split('/').pop());

@@ -6694,62 +6694,467 @@ app.post('/api/teacher/gallery/bulk-delete', requireAuth, requireRoles('TEACHER'
   res.json({ ok: true, deletedCount: info.changes });
 });
 
+function formatClassLabel(name?: string | null, section?: string | null): string {
+  const n = String(name || '').trim();
+  const s = String(section || '').trim();
+  if (!n && !s) return '';
+  if (!s || n.toLowerCase() === s.toLowerCase()) return n || s;
+  return `${n} - ${s}`;
+}
+
+function getCallerAcademicScope(user: NonNullable<AuthedRequest['user']>): {
+  studentClassId: number | null;
+  studentWingId: number | null;
+  taughtClassIds: number[];
+} {
+  let studentClassId: number | null = user.assignedClassId ? Number(user.assignedClassId) : null;
+  let studentWingId: number | null = user.wingId ? Number(user.wingId) : null;
+
+  if (user.role === 'STUDENT') {
+    const stu = db
+      .prepare('SELECT id, classId FROM students WHERE UPPER(schoolId) = UPPER(?) LIMIT 1')
+      .get(user.username) as { id: number; classId: number } | undefined;
+    if (stu?.classId) {
+      studentClassId = Number(stu.classId);
+    } else {
+      const linked = db
+        .prepare(
+          `SELECT s.classId FROM parent_links pl
+           JOIN students s ON s.id = pl.studentId
+           WHERE pl.parentUserId = ?
+           ORDER BY pl.id ASC LIMIT 1`
+        )
+        .get(user.id) as { classId: number } | undefined;
+      if (linked?.classId) studentClassId = Number(linked.classId);
+    }
+  }
+
+  if (studentClassId && !studentWingId) {
+    const cls = db.prepare('SELECT wingId FROM classes WHERE id = ?').get(studentClassId) as
+      | { wingId: number | null }
+      | undefined;
+    if (cls?.wingId) studentWingId = Number(cls.wingId);
+  }
+
+  const taughtClassIds: number[] = [];
+  if (user.role === 'TEACHER') {
+    if (user.assignedClassId) taughtClassIds.push(Number(user.assignedClassId));
+    const rows = db
+      .prepare('SELECT DISTINCT classId FROM class_subjects WHERE teacherId = ?')
+      .all(user.id) as Array<{ classId: number }>;
+    for (const r of rows) {
+      if (r.classId && !taughtClassIds.includes(Number(r.classId))) {
+        taughtClassIds.push(Number(r.classId));
+      }
+    }
+  }
+
+  return { studentClassId, studentWingId, taughtClassIds };
+}
+
+function loadMessageContacts(
+  user: NonNullable<AuthedRequest['user']>,
+  searchQuery = ''
+): Array<{
+  id: number;
+  username: string;
+  role: string;
+  fullName: string;
+  designation: string;
+  department: string;
+  assignedClassId: number | null;
+  className: string;
+  wingId: number | null;
+  wingName: string;
+  subjects: string;
+  isMyClassTeacher: boolean;
+  isMyWing: boolean;
+}> {
+  const { studentClassId, studentWingId, taughtClassIds } = getCallerAcademicScope(user);
+  const q = String(searchQuery || '').trim().toLowerCase();
+
+  // Aggregate subjects per teacher so every teacher displays what they teach
+  const subjectRows = db
+    .prepare(
+      `SELECT cs.teacherId, cs.classId, sub.name AS subjectName
+       FROM class_subjects cs
+       JOIN subjects sub ON sub.id = cs.subjectId`
+    )
+    .all() as Array<{ teacherId: number; classId: number; subjectName: string }>;
+
+  const teacherSubjectsMap = new Map<number, Set<string>>();
+  const studentClassTeacherIds = new Set<number>();
+  for (const sr of subjectRows) {
+    if (!teacherSubjectsMap.has(sr.teacherId)) {
+      teacherSubjectsMap.set(sr.teacherId, new Set<string>());
+    }
+    teacherSubjectsMap.get(sr.teacherId)!.add(sr.subjectName);
+    if (studentClassId && Number(sr.classId) === studentClassId) {
+      studentClassTeacherIds.add(Number(sr.teacherId));
+    }
+  }
+
+  const facultyRoles =
+    user.role === 'STUDENT'
+      ? ['TEACHER', 'WING_HEAD', 'ADMIN']
+      : ['TEACHER', 'WING_HEAD', 'ADMIN', 'ENROLLMENT_STAFF', 'FEE_STAFF'];
+  const rolePlaceholders = facultyRoles.map(() => '?').join(',');
+
+  // Load ALL active faculty/leadership without truncation
+  const facultyRows = db
+    .prepare(
+      `SELECT u.id, u.username, u.role, u.fullName,
+              COALESCE(u.designation, '') AS designation,
+              COALESCE(u.department, '') AS department,
+              u.assignedClassId,
+              c.name AS rawClassName,
+              c.section AS rawClassSection,
+              COALESCE(u.wingId, c.wingId) AS resolvedWingId,
+              COALESCE(w.name, '') AS wingName
+       FROM users u
+       LEFT JOIN classes c ON c.id = u.assignedClassId
+       LEFT JOIN wings w ON w.id = COALESCE(u.wingId, c.wingId)
+       WHERE u.id != ?
+         AND UPPER(COALESCE(u.status, 'ACTIVE')) = 'ACTIVE'
+         AND u.role IN (${rolePlaceholders})
+       ORDER BY
+         CASE u.role
+           WHEN 'TEACHER' THEN 1
+           WHEN 'WING_HEAD' THEN 2
+           WHEN 'ADMIN' THEN 3
+           WHEN 'ENROLLMENT_STAFF' THEN 4
+           ELSE 5
+         END,
+         u.fullName COLLATE NOCASE ASC`
+    )
+    .all(user.id, ...facultyRoles) as Array<any>;
+
+  // Load relevant students for faculty/leadership roles (or search matches)
+  let studentRows: Array<any> = [];
+  if (user.role === 'TEACHER') {
+    if (q) {
+      const like = `%${q}%`;
+      studentRows = db
+        .prepare(
+          `SELECT u.id, u.username, u.role, u.fullName,
+                  COALESCE(u.designation, '') AS designation,
+                  COALESCE(u.department, '') AS department,
+                  COALESCE(s.classId, u.assignedClassId) AS assignedClassId,
+                  c.name AS rawClassName,
+                  c.section AS rawClassSection,
+                  COALESCE(c.wingId, u.wingId) AS resolvedWingId,
+                  COALESCE(w.name, '') AS wingName
+           FROM users u
+           LEFT JOIN students s ON UPPER(s.schoolId) = UPPER(u.username)
+           LEFT JOIN classes c ON c.id = COALESCE(s.classId, u.assignedClassId)
+           LEFT JOIN wings w ON w.id = COALESCE(c.wingId, u.wingId)
+           WHERE u.role = 'STUDENT'
+             AND UPPER(COALESCE(u.status, 'ACTIVE')) = 'ACTIVE'
+             AND (
+               LOWER(u.fullName) LIKE ?
+               OR LOWER(u.username) LIKE ?
+               OR LOWER(COALESCE(c.name, '')) LIKE ?
+               OR LOWER(COALESCE(c.section, '')) LIKE ?
+               OR LOWER(COALESCE(w.name, '')) LIKE ?
+             )
+           ORDER BY u.fullName COLLATE NOCASE ASC
+           LIMIT 150`
+        )
+        .all(like, like, like, like, like) as Array<any>;
+    } else if (taughtClassIds.length > 0) {
+      const classPh = taughtClassIds.map(() => '?').join(',');
+      studentRows = db
+        .prepare(
+          `SELECT u.id, u.username, u.role, u.fullName,
+                  COALESCE(u.designation, '') AS designation,
+                  COALESCE(u.department, '') AS department,
+                  COALESCE(s.classId, u.assignedClassId) AS assignedClassId,
+                  c.name AS rawClassName,
+                  c.section AS rawClassSection,
+                  COALESCE(c.wingId, u.wingId) AS resolvedWingId,
+                  COALESCE(w.name, '') AS wingName
+           FROM users u
+           LEFT JOIN students s ON UPPER(s.schoolId) = UPPER(u.username)
+           LEFT JOIN classes c ON c.id = COALESCE(s.classId, u.assignedClassId)
+           LEFT JOIN wings w ON w.id = COALESCE(c.wingId, u.wingId)
+           WHERE u.role = 'STUDENT'
+             AND UPPER(COALESCE(u.status, 'ACTIVE')) = 'ACTIVE'
+             AND COALESCE(s.classId, u.assignedClassId) IN (${classPh})
+           ORDER BY CASE WHEN COALESCE(s.classId, u.assignedClassId) = ? THEN 0 ELSE 1 END,
+                    COALESCE(s.rollNumber, 9999) ASC,
+                    u.fullName COLLATE NOCASE ASC
+           LIMIT 250`
+        )
+        .all(...taughtClassIds, Number(user.assignedClassId || 0)) as Array<any>;
+    }
+  } else if (user.role === 'WING_HEAD' || user.role === 'ADMIN' || user.role === 'ENROLLMENT_STAFF' || user.role === 'FEE_STAFF') {
+    if (q) {
+      const like = `%${q}%`;
+      studentRows = db
+        .prepare(
+          `SELECT u.id, u.username, u.role, u.fullName,
+                  COALESCE(u.designation, '') AS designation,
+                  COALESCE(u.department, '') AS department,
+                  COALESCE(s.classId, u.assignedClassId) AS assignedClassId,
+                  c.name AS rawClassName,
+                  c.section AS rawClassSection,
+                  COALESCE(c.wingId, u.wingId) AS resolvedWingId,
+                  COALESCE(w.name, '') AS wingName
+           FROM users u
+           LEFT JOIN students s ON UPPER(s.schoolId) = UPPER(u.username)
+           LEFT JOIN classes c ON c.id = COALESCE(s.classId, u.assignedClassId)
+           LEFT JOIN wings w ON w.id = COALESCE(c.wingId, u.wingId)
+           WHERE u.role = 'STUDENT'
+             AND UPPER(COALESCE(u.status, 'ACTIVE')) = 'ACTIVE'
+             AND (
+               LOWER(u.fullName) LIKE ?
+               OR LOWER(u.username) LIKE ?
+               OR LOWER(COALESCE(c.name, '')) LIKE ?
+               OR LOWER(COALESCE(c.section, '')) LIKE ?
+               OR LOWER(COALESCE(w.name, '')) LIKE ?
+             )
+           ORDER BY u.fullName COLLATE NOCASE ASC
+           LIMIT 150`
+        )
+        .all(like, like, like, like, like) as Array<any>;
+    } else if (user.role === 'WING_HEAD' && studentWingId) {
+      studentRows = db
+        .prepare(
+          `SELECT u.id, u.username, u.role, u.fullName,
+                  COALESCE(u.designation, '') AS designation,
+                  COALESCE(u.department, '') AS department,
+                  COALESCE(s.classId, u.assignedClassId) AS assignedClassId,
+                  c.name AS rawClassName,
+                  c.section AS rawClassSection,
+                  COALESCE(c.wingId, u.wingId) AS resolvedWingId,
+                  COALESCE(w.name, '') AS wingName
+           FROM users u
+           LEFT JOIN students s ON UPPER(s.schoolId) = UPPER(u.username)
+           LEFT JOIN classes c ON c.id = COALESCE(s.classId, u.assignedClassId)
+           LEFT JOIN wings w ON w.id = COALESCE(c.wingId, u.wingId)
+           WHERE u.role = 'STUDENT'
+             AND UPPER(COALESCE(u.status, 'ACTIVE')) = 'ACTIVE'
+             AND COALESCE(c.wingId, u.wingId) = ?
+           ORDER BY c.id ASC, COALESCE(s.rollNumber, 9999) ASC, u.fullName COLLATE NOCASE ASC
+           LIMIT 200`
+        )
+        .all(studentWingId) as Array<any>;
+    } else {
+      studentRows = db
+        .prepare(
+          `SELECT u.id, u.username, u.role, u.fullName,
+                  COALESCE(u.designation, '') AS designation,
+                  COALESCE(u.department, '') AS department,
+                  COALESCE(s.classId, u.assignedClassId) AS assignedClassId,
+                  c.name AS rawClassName,
+                  c.section AS rawClassSection,
+                  COALESCE(c.wingId, u.wingId) AS resolvedWingId,
+                  COALESCE(w.name, '') AS wingName
+           FROM users u
+           LEFT JOIN students s ON UPPER(s.schoolId) = UPPER(u.username)
+           LEFT JOIN classes c ON c.id = COALESCE(s.classId, u.assignedClassId)
+           LEFT JOIN wings w ON w.id = COALESCE(c.wingId, u.wingId)
+           WHERE u.role = 'STUDENT'
+             AND UPPER(COALESCE(u.status, 'ACTIVE')) = 'ACTIVE'
+           ORDER BY c.id ASC, COALESCE(s.rollNumber, 9999) ASC, u.fullName COLLATE NOCASE ASC
+           LIMIT 150`
+        )
+        .all() as Array<any>;
+    }
+  }
+
+  const mapContact = (r: any) => {
+    const className = formatClassLabel(r.rawClassName, r.rawClassSection);
+    const wingId = r.resolvedWingId ? Number(r.resolvedWingId) : null;
+    const assignedClassId = r.assignedClassId ? Number(r.assignedClassId) : null;
+    const subjectSet = teacherSubjectsMap.get(Number(r.id));
+    const subjects = subjectSet ? Array.from(subjectSet).slice(0, 4).join(', ') : '';
+    const isHomeroomTeacher =
+      user.role === 'STUDENT' &&
+      r.role === 'TEACHER' &&
+      Boolean(studentClassId && assignedClassId === studentClassId);
+    const teachesStudentClass =
+      user.role === 'STUDENT' && r.role === 'TEACHER' && studentClassTeacherIds.has(Number(r.id));
+    const isMyClassTeacher = isHomeroomTeacher || teachesStudentClass;
+    const isMyWing = Boolean(studentWingId && wingId === studentWingId);
+
+    return {
+      id: Number(r.id),
+      username: String(r.username || ''),
+      role: String(r.role || ''),
+      fullName: String(r.fullName || ''),
+      designation: String(r.designation || ''),
+      department: String(r.department || ''),
+      assignedClassId,
+      className,
+      wingId,
+      wingName: String(r.wingName || ''),
+      subjects,
+      isMyClassTeacher,
+      isMyWing,
+    };
+  };
+
+  let mappedFaculty = facultyRows.map(mapContact);
+  if (q) {
+    mappedFaculty = mappedFaculty.filter((c) => {
+      const hay = `${c.fullName} ${c.username} ${c.role} ${c.designation} ${c.department} ${c.className} ${c.wingName} ${c.subjects}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  // Sort faculty so student's homeroom teacher, wing teachers, and wing head appear at the top, followed by ALL other teachers
+  mappedFaculty.sort((a, b) => {
+    if (user.role === 'STUDENT') {
+      const aHomeroom = studentClassId && a.assignedClassId === studentClassId ? 0 : 1;
+      const bHomeroom = studentClassId && b.assignedClassId === studentClassId ? 0 : 1;
+      if (aHomeroom !== bHomeroom) return aHomeroom - bHomeroom;
+
+      const aMy = a.isMyClassTeacher ? 0 : 1;
+      const bMy = b.isMyClassTeacher ? 0 : 1;
+      if (aMy !== bMy) return aMy - bMy;
+
+      const aWing = a.isMyWing ? 0 : 1;
+      const bWing = b.isMyWing ? 0 : 1;
+      if (aWing !== bWing) return aWing - bWing;
+    }
+
+    const roleRank = (role: string) =>
+      role === 'TEACHER' ? 1 : role === 'WING_HEAD' ? 2 : role === 'ADMIN' ? 3 : 4;
+    const ra = roleRank(a.role);
+    const rb = roleRank(b.role);
+    if (ra !== rb) return ra - rb;
+
+    return a.fullName.localeCompare(b.fullName);
+  });
+
+  const mappedStudents = studentRows.map(mapContact);
+
+  // For teachers, put their class students first OR keep all teachers alongside class students clearly
+  return user.role === 'TEACHER'
+    ? [...mappedFaculty, ...mappedStudents]
+    : [...mappedFaculty, ...mappedStudents];
+}
+
+app.get('/api/messages/contacts', requireAuth, (req: AuthedRequest, res) => {
+  const q = String(req.query.q || '').trim();
+  const contacts = loadMessageContacts(req.user!, q);
+  res.json({ contacts });
+});
+
 app.get('/api/messages', requireAuth, (req: AuthedRequest, res) => {
   const rows = db
     .prepare(`
-      SELECT m.*, u2.fullName AS recipientName
+      SELECT m.*,
+             u1.username AS senderUsername,
+             u2.fullName AS recipientName,
+             u2.role AS recipientRole,
+             u2.username AS recipientUsername
       FROM messages m
+      LEFT JOIN users u1 ON u1.id = m.senderId
       LEFT JOIN users u2 ON u2.id = m.recipientId
       WHERE m.senderId = ? OR m.recipientId = ?
       ORDER BY m.id DESC
     `)
     .all(req.user!.id, req.user!.id);
-  const contacts =
-    req.user!.role === 'TEACHER' && req.user!.assignedClassId
-      ? db
-          .prepare(`
-            SELECT id, username, role, fullName FROM users
-            WHERE role IN ('ADMIN', 'WING_HEAD', 'TEACHER')
-               OR (role = 'STUDENT' AND assignedClassId = ?)
-            ORDER BY CASE role WHEN 'STUDENT' THEN 1 WHEN 'TEACHER' THEN 2 WHEN 'WING_HEAD' THEN 3 ELSE 4 END, id ASC
-            LIMIT 80
-          `)
-          .all(req.user!.assignedClassId)
-      : req.user!.role === 'ADMIN' || req.user!.role === 'WING_HEAD'
-      ? db
-          .prepare(`
-            SELECT id, username, role, fullName FROM users
-            WHERE role IN ('ADMIN', 'WING_HEAD', 'TEACHER', 'STUDENT')
-            ORDER BY CASE role WHEN 'ADMIN' THEN 1 WHEN 'WING_HEAD' THEN 2 WHEN 'TEACHER' THEN 3 ELSE 4 END, id ASC
-            LIMIT 60
-          `)
-          .all()
-      : db
-          .prepare("SELECT id, username, role, fullName FROM users WHERE role IN ('TEACHER', 'ADMIN', 'WING_HEAD') ORDER BY id LIMIT 25")
-          .all();
+
+  const contacts = loadMessageContacts(req.user!, String(req.query.q || ''));
   res.json({ messages: rows, contacts });
 });
 
 app.post('/api/messages', requireAuth, (req: AuthedRequest, res) => {
   const { recipientId, subject, body, attachmentName, attachmentUrl, attachmentSize, attachmentMime } = req.body || {};
+  const targetId = Number(recipientId);
+  if (!Number.isInteger(targetId) || targetId <= 0) {
+    res.status(400).json({ error: 'Please select a valid recipient.' });
+    return;
+  }
+
+  const recipient = db
+    .prepare("SELECT id, username, role, fullName, status FROM users WHERE id = ? AND UPPER(COALESCE(status, 'ACTIVE')) = 'ACTIVE'")
+    .get(targetId) as { id: number; username: string; role: string; fullName: string; status: string } | undefined;
+  if (!recipient) {
+    res.status(404).json({ error: 'Selected recipient account was not found or is inactive.' });
+    return;
+  }
+
+  const cleanBody = String(body || '').trim();
+  const cleanAttachName = String(attachmentName || '').trim();
+  const cleanAttachUrl = String(attachmentUrl || '').trim();
+  if (!cleanBody && !cleanAttachUrl) {
+    res.status(400).json({ error: 'Please enter a message or attach a file.' });
+    return;
+  }
+
+  const cleanSubject = String(subject || '').trim() || 'Portal Message';
+  const now = new Date().toISOString();
+
   const info = db
     .prepare(
       'INSERT INTO messages (senderId, recipientId, senderName, senderRole, subject, body, attachmentName, attachmentUrl, attachmentSize, attachmentMime, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     .run(
       req.user!.id,
-      Number(recipientId),
+      recipient.id,
       req.user!.fullName,
       req.user!.role,
-      subject || 'Portal Message',
-      body || '',
-      String(attachmentName || '').trim(),
-      String(attachmentUrl || '').trim(),
+      cleanSubject,
+      cleanBody,
+      cleanAttachName,
+      cleanAttachUrl,
       Number(attachmentSize || 0),
       String(attachmentMime || '').trim(),
-      new Date().toISOString()
+      now
     );
-  res.json({ id: Number(info.lastInsertRowid), ok: true });
+
+  if (recipient.id !== req.user!.id) {
+    const snippet = cleanBody ? cleanBody.slice(0, 120) : `Attachment: ${cleanAttachName || 'File'}`;
+    db.prepare(
+      'INSERT INTO notifications (userId, title, body, category, targetTab, isRead, createdAt) VALUES (?, ?, ?, ?, ?, 0, ?)'
+    ).run(
+      recipient.id,
+      `New message from ${req.user!.fullName}`,
+      `${cleanSubject} — ${snippet}`,
+      'Messages',
+      'messages',
+      now
+    );
+  }
+
+  const created = db
+    .prepare(`
+      SELECT m.*,
+             u1.username AS senderUsername,
+             u2.fullName AS recipientName,
+             u2.role AS recipientRole,
+             u2.username AS recipientUsername
+      FROM messages m
+      LEFT JOIN users u1 ON u1.id = m.senderId
+      LEFT JOIN users u2 ON u2.id = m.recipientId
+      WHERE m.id = ?
+    `)
+    .get(Number(info.lastInsertRowid));
+
+  res.json({ id: Number(info.lastInsertRowid), ok: true, message: created });
+});
+
+app.patch('/api/messages/:id/read', requireAuth, (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  const now = new Date().toISOString();
+  db.prepare('UPDATE messages SET readAt = COALESCE(readAt, ?) WHERE id = ? AND recipientId = ?').run(
+    now,
+    id,
+    req.user!.id
+  );
+  res.json({ ok: true, readAt: now });
+});
+
+app.post('/api/messages/read-all', requireAuth, (req: AuthedRequest, res) => {
+  const now = new Date().toISOString();
+  const info = db
+    .prepare('UPDATE messages SET readAt = ? WHERE recipientId = ? AND readAt IS NULL')
+    .run(now, req.user!.id);
+  res.json({ ok: true, updatedCount: info.changes });
 });
 
 app.delete('/api/messages/:id', requireAuth, (req: AuthedRequest, res) => {

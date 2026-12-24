@@ -141,20 +141,20 @@ export const APP_SECTIONS_BY_ROLE: Record<string, RolePortalDescriptor> = {
     audience: 'School Admin / Principal / IT Governance',
     howToLogin: 'Sign in with your Administrator Username / School ID and password.',
     highlights:
-      'Full 18-section campus command center covering all 5 Wings, 60 classes, 3,600+ students, staff accounts, fees, 3 GB academic uploads, audit logs, cloud DB sync, and school branding.',
+      'Full 18-section campus command center covering all 5 Wings, 96 sections, 3,950+ students, staff accounts, fees, 3 GB academic uploads, audit logs, cloud DB sync, and school branding.',
     sections: [
       { id: 'overview', label: 'Overview', summary: 'Live KPIs for students, teachers, fees collected/pending, attendance anomalies, pending UTR checks, and class-wise stats.', actionTip: 'Start here for an executive pulse of the campus.' },
       { id: 'student-directory', label: 'Add & List Students', summary: 'Admit students, shift/segregate classes while preserving full academic & dual-homeroom history, edit every profile field, bulk import/export CSV, and print ID cards/slips.', actionTip: 'Filter by class, mode, or login status and edit or shift any student.' },
       { id: 'enrollment-staff', label: 'Enrollment Staff', summary: 'Create, edit, reset passwords for, and manage Enrollment Desk accounts.', actionTip: 'Assign and manage ENR staff credentials.' },
       { id: 'fee-staff', label: 'Fees Staff', summary: 'Create, edit, and manage Fees Desk staff accounts.', actionTip: 'Control FEE staff portal access and status.' },
       { id: 'wings', label: 'Wing Heads & Buildings', summary: 'Oversee the 5 campus Wings (Mantra 1–5, Petal 6–8, Paradise 9–10 Boys, Divine 6–12 Girls, Udaan 11–12 Boys) and assign/edit Wing Head accounts.', actionTip: 'Click any wing to update its Head credentials and scope.' },
-      { id: 'classes', label: 'Classes & Homeroom Teachers', summary: 'View all 60 sections (1A–12E), assign homeroom teachers, manage room numbers, and inspect class strength.', actionTip: 'Ensure 1-to-1 Class Teacher assignment across sections.' },
+      { id: 'classes', label: 'Classes & Homeroom Teachers', summary: 'View all 96 sections across Classes 1–12, assign homeroom teachers, manage room numbers, and inspect class strength.', actionTip: 'Ensure 1-to-1 Class Teacher assignment across sections.' },
       { id: 'users', label: 'Faculty & Accounts', summary: 'Complete directory of teachers and institutional user accounts with password reset and activation controls.', actionTip: 'Manage faculty profiles and login credentials.' },
       { id: 'fees', label: 'Fee Ledger', summary: 'Create class-wide or individual invoices, verify student/family UTR payments, approve/reject proofs, export CSV, and print receipts.', actionTip: 'Filter by Pending Verification to clear UPI payments fast.' },
       { id: 'homework', label: 'Homework (3 GB Uploads)', summary: 'Publish, edit, and attach PDF/XLSX/DOCX/video files up to 3 GB across classes and subjects.', actionTip: 'Select a class and attach up to 3 GB files.' },
       { id: 'notes', label: 'Study Notes (3 GB Uploads)', summary: 'Upload and curate digital study notes libraries with large 3 GB PDF, Excel, presentation, or video attachments.', actionTip: 'Share chapter-wise resources with any section.' },
       { id: 'notices', label: 'Notice Board', summary: 'Publish school-wide or audience-targeted circulars with priority badges and large file attachments.', actionTip: 'Pin urgent circulars to all dashboards.' },
-      { id: 'timetable', label: 'Timetable', summary: 'Manage weekly period schedules, timings, rooms, and assigned teachers across all 60 classes.', actionTip: 'Pick any class to add or edit periods.' },
+      { id: 'timetable', label: 'Timetable', summary: 'Manage weekly period schedules, timings, rooms, and assigned teachers across all 96 sections.', actionTip: 'Pick any class to add or edit periods.' },
       { id: 'gallery', label: 'Campus Gallery', summary: 'Curate and upload official campus event photography and highlights.', actionTip: 'Keep gallery albums updated for parents and students.' },
       { id: 'calendar', label: 'School Calendar', summary: 'Schedule academic events, exams, holidays, V-MAT dates, and celebrations.', actionTip: 'Add upcoming campus dates visible across all roles.' },
       { id: 'activity', label: 'Activity Logs', summary: 'Real-time security audit trail of logins, UTR verifications, class shifts, uploads, and administrative edits.', actionTip: 'Monitor who changed what and when.' },
@@ -196,7 +196,7 @@ export const APP_SECTIONS_BY_ROLE: Record<string, RolePortalDescriptor> = {
       'Dedicated admission, roster indexing, bulk CSV import/export, student login issuance, and lossless student section shifting.',
     sections: [
       { id: 'student-directory', label: 'Add & List Students', summary: 'Admit new students with auto-generated IDs & roll numbers, set initial login username/password, edit complete student profiles, shift classes/sections preserving history, import/export bulk CSV, and print credential slips or ID cards.', actionTip: 'Use this tab to enroll new students and issue their portal logins.' },
-      { id: 'classes', label: 'Classes & Sections', summary: 'View capacity, student counts, room numbers, and assigned homeroom teachers across all 60 sections before placing new students.', actionTip: 'Check section strength before assigning a new admission.' },
+      { id: 'classes', label: 'Classes & Sections', summary: 'View capacity, student counts, room numbers, and assigned homeroom teachers across all 96 sections before placing new students.', actionTip: 'Check section strength before assigning a new admission.' },
       { id: 'notices', label: 'Notice Board', summary: 'Read official circulars and admission announcements.', actionTip: 'Stay synced with admission dates and deadlines.' },
       { id: 'calendar', label: 'School Calendar', summary: 'Track V-MAT test dates, entrance schedules, and academic events.', actionTip: 'Verify upcoming assessment dates for parents.' },
       { id: 'mva-campus', label: 'MVA Campus Guide', summary: 'Official CBSE disclosure, 2027–28 fee sheet, hostels, and admission helpline guide.', actionTip: 'Share accurate fee and campus information with new families.' },
@@ -221,7 +221,7 @@ export const APP_SECTIONS_BY_ROLE: Record<string, RolePortalDescriptor> = {
   TEACHER: {
     roleKey: 'TEACHER',
     title: 'Class Teacher & Faculty Portal',
-    audience: 'Homeroom Class Teachers (TCH-01 to TCH-60)',
+    audience: 'Homeroom Class Teachers (TCH-01 to TCH-96)',
     howToLogin: 'Sign in with your Teacher ID (e.g., TCH-01) and the password assigned by Admin or your Wing Head.',
     highlights:
       'Manage your assigned homeroom class plus any shifted students linked to you: mark daily attendance, upload marks/CSV, grade Chronosphere AI/Robotics tracks, upload up to 3 GB PDF/XLSX/video homework & notes, and message parents.',
@@ -245,8 +245,8 @@ export const APP_SECTIONS_BY_ROLE: Record<string, RolePortalDescriptor> = {
   FAMILY: {
     roleKey: 'FAMILY',
     title: 'Student & Family Portal',
-    audience: 'Students & Parents/Guardians signing in with Student School ID (STU-...)',
-    howToLogin: 'Parents and students sign in together using the Student School ID (e.g. STU-10A-001) and password issued by Enrollment Staff, Wing Head, or Class Teacher. Separate Parent IDs are not needed.',
+    audience: 'Students & Parents/Guardians signing in with Student Admission No.',
+    howToLogin: 'Parents and students sign in together using the Student Admission Number (e.g. 14772 or MVA15613) and password (defaulting to current section name, or custom password issued by Enrollment Staff, Wing Head, or Class Teacher). Separate Parent IDs are not needed.',
     highlights:
       'One-stop child journey dashboard across 15 sections: Dashboard, Exam Marks & Report Card, Chronosphere Lab, Attendance Heatmap, UPI QR/UTR Fee Checkout, 3 GB Homework & Notes Downloads, Exams, Timetable, Teacher Messages, Notices, Gallery, Calendar, Campus Guide, and Printable ID Card.',
     sections: [
@@ -293,12 +293,12 @@ export const ALL_ROLE_PORTAL_SUMMARIES: Array<{ role: string; whoUsesIt: string;
   },
   {
     role: 'Student & Family Portal (15 sections)',
-    whoUsesIt: 'Students & Parents via Student School ID (STU-...)',
-    keyCapabilities: 'Parents access all child information directly using the Student Login (STU-...): Dashboard, Marks & Report Card, Chronosphere Lab, Attendance, UPI QR/UTR Fee Checkout & Receipts, Homework & Study Notes (3 GB downloads), Exams, Timetable, Teacher Messages, Notices, Gallery, Calendar, Campus Guide, Printable ID Card & Password Change.',
+    whoUsesIt: 'Students & Parents via Student Admission No.',
+    keyCapabilities: 'Parents access all child information directly using the Student Admission Number Login: Dashboard, Marks & Report Card, Chronosphere Lab, Attendance, UPI QR/UTR Fee Checkout & Receipts, Homework & Study Notes (3 GB downloads), Exams, Timetable, Teacher Messages, Notices, Gallery, Calendar, Campus Guide, Printable ID Card & Password Change.',
   },
   {
     role: 'Teacher Portal (13 sections)',
-    whoUsesIt: 'Homeroom Class Teachers (TCH-01..TCH-60)',
+    whoUsesIt: 'Homeroom Class Teachers (TCH-01..TCH-96)',
     keyCapabilities: 'Homeroom Overview, Class Students (including shifted old+new student continuity), Daily Attendance + CSV, Marks & CSV, Chronosphere Lab Grading, 3 GB Homework & Notes Uploads, Exams, Timetable, Student & Family Messages, Notices, Gallery, Campus Guide.',
   },
   {

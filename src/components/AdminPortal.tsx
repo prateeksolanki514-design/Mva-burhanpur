@@ -24,6 +24,7 @@ import {
   KeyRound,
   Landmark,
   Megaphone,
+  MessageSquare,
   Palette,
   Printer,
   RefreshCw,
@@ -68,6 +69,7 @@ import { StudentEditModal, ShiftClassModal } from './StudentEditAndShiftModals';
 import {
   GalleryView,
   HomeworkAndNotesView,
+  MessagesView,
   NoticeBoardView,
   SchoolCalendarView,
   TimetableView,
@@ -576,6 +578,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     { id: 'fees', label: 'Fee Management', icon: <CreditCard className="w-4 h-4" /> },
     { id: 'homework', label: 'Homework & Tasks', icon: <BookOpen className="w-4 h-4" /> },
     { id: 'notes', label: 'Notes Library', icon: <FileText className="w-4 h-4" /> },
+    { id: 'messages', label: 'Messages', icon: <MessageSquare className="w-4 h-4" /> },
     { id: 'notices', label: 'Notice Board', icon: <Megaphone className="w-4 h-4" /> },
     { id: 'timetable', label: 'Class Timetable', icon: <Clock className="w-4 h-4" /> },
     { id: 'gallery', label: 'Campus Gallery', icon: <Users className="w-4 h-4" /> },
@@ -1777,7 +1780,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               }}
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
             >
-              <option value="">All 60 Classes (1A–12E)</option>
+              <option value="">All {classes.length || 96} Classes</option>
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} - {c.section}
@@ -4694,6 +4697,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
       {activeTab === 'homework' && <HomeworkAndNotesView user={user} mode="homework" />}
       {activeTab === 'notes' && <HomeworkAndNotesView user={user} mode="notes" />}
+      {activeTab === 'messages' && <MessagesView user={user} />}
       {activeTab === 'notices' && <NoticeBoardView user={user} />}
       {activeTab === 'timetable' && <TimetableView />}
       {activeTab === 'gallery' && <GalleryView user={user} />}
@@ -4741,7 +4745,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     required
                     value={modalUsername}
                     onChange={(e) => setModalUsername(e.target.value)}
-                    placeholder="e.g. STU-10A-001"
+                    placeholder="e.g. 14772 or MVA15613"
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono"
                   />
                 </div>
@@ -4750,6 +4754,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
                   {passwordModal.kind === 'student' && passwordModal.hasExistingPassword
                     ? 'New Portal Password (leave blank to keep current)'
+                    : passwordModal.kind === 'student'
+                    ? 'New Portal Password (min 2 characters)'
                     : 'New Portal Password (min 4 characters)'}
                 </label>
                 <input

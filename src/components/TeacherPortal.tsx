@@ -123,7 +123,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
     const date = attDate || new Date().toISOString().slice(0, 10);
     const rows = attRoster.length
       ? attRoster.map((r) => `${r.studentSchoolId},${date},Present,`)
-      : ['STU-101,2026-12-20,Present,', 'STU-102,2026-12-21,Absent,Medical', 'STU-103,2026-12-22,Late,Bus delay'];
+      : ['14772,2026-12-20,Present,', '11832,2026-12-21,Absent,Medical', 'MVA15613,2026-12-22,Late,Bus delay'];
     const csv = ['Student ID,Date,Status,Note', ...rows].join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
@@ -147,7 +147,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
   const [indMax, setIndMax] = useState('100');
   const [indRemark, setIndRemark] = useState('');
   const [csvText, setCsvText] = useState(
-    'Student ID,Subject,Exam,Marks,Max Marks,Remark\nSTU-10A-001,Mathematics,Pre-Board Examination 2026,95,100,Excellent analytical precision\nSTU-10A-002,Mathematics,Pre-Board Examination 2026,89,100,Strong improvement'
+    'Student ID,Subject,Exam,Marks,Max Marks,Remark\n14772,Mathematics,Pre-Board Examination 2026,95,100,Excellent analytical precision\n11832,Mathematics,Pre-Board Examination 2026,89,100,Strong improvement'
   );
   const [csvResult, setCsvResult] = useState('');
 
@@ -211,9 +211,17 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
     if (dRes.ok) {
       const d = await dRes.json();
       setDash(d);
-      setStudents(d.students || []);
-      if (d.students?.length && !indStudentId) {
-        setIndStudentId(String(d.students[0].id));
+      const roster: StudentRecord[] = d.students || [];
+      setStudents(roster);
+      if (roster.length && !indStudentId) {
+        setIndStudentId(String(roster[0].id));
+      }
+      if (roster.length >= 2) {
+        setCsvText((prev) =>
+          prev.includes('\n14772,')
+            ? `Student ID,Subject,Exam,Marks,Max Marks,Remark\n${roster[0].schoolId},Mathematics,Pre-Board Examination 2026,95,100,Excellent analytical precision\n${roster[1].schoolId},Mathematics,Pre-Board Examination 2026,89,100,Strong improvement`
+            : prev
+        );
       }
     }
     if (sRes.ok) setSubjects(await sRes.json());
@@ -1819,7 +1827,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                   required
                   value={credUsername}
                   onChange={(e) => setCredUsername(e.target.value)}
-                  placeholder="e.g. STU-10A-001"
+                  placeholder="e.g. 14772 or MVA15613"
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono"
                 />
                 <p className="text-[11px] text-slate-400 mt-1">
@@ -1831,7 +1839,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
                     {credModalStudent.hasPortalPassword
                       ? 'New Password (leave blank to keep current)'
-                      : 'Assign Portal Password * (min 4 characters)'}
+                      : 'Assign Portal Password * (min 2 characters)'}
                   </label>
                   <button
                     type="button"
@@ -1847,7 +1855,7 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
                     required={!credModalStudent.hasPortalPassword}
                     value={credPassword}
                     onChange={(e) => setCredPassword(e.target.value)}
-                    placeholder={credModalStudent.hasPortalPassword ? 'Leave blank to keep existing password' : 'Enter password (min 4 chars)'}
+                    placeholder={credModalStudent.hasPortalPassword ? 'Leave blank to keep existing password' : 'Enter password (min 2 chars)'}
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-3 pr-9 py-2 text-xs font-mono"
                   />
                   <button

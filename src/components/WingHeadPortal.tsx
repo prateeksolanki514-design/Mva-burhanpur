@@ -20,6 +20,7 @@ import {
   KeyRound,
   Landmark,
   Megaphone,
+  MessageSquare,
   Plus,
   Printer,
   RefreshCw,
@@ -58,6 +59,7 @@ import {
   ExamTimetableView,
   GalleryView,
   HomeworkAndNotesView,
+  MessagesView,
   NoticeBoardView,
   SchoolCalendarView,
   TimetableView,
@@ -1084,6 +1086,7 @@ export const WingHeadPortal: React.FC<WingHeadPortalProps> = ({
     { id: 'homework', label: 'Homework & Tasks', icon: <BookOpen className="w-4 h-4" /> },
     { id: 'notes', label: 'Notes Library', icon: <FileText className="w-4 h-4" /> },
     { id: 'exams', label: 'Exam Timetable', icon: <ClipboardList className="w-4 h-4" /> },
+    { id: 'messages', label: 'Messages', icon: <MessageSquare className="w-4 h-4" /> },
     { id: 'notices', label: 'Notice Board', icon: <Megaphone className="w-4 h-4" /> },
     { id: 'timetable', label: 'Timetable', icon: <Clock className="w-4 h-4" /> },
     { id: 'calendar', label: 'School Calendar', icon: <Calendar className="w-4 h-4" /> },
@@ -2661,6 +2664,7 @@ export const WingHeadPortal: React.FC<WingHeadPortalProps> = ({
       {activeTab === 'homework' && <HomeworkAndNotesView user={user} mode="homework" classes={classes} />}
       {activeTab === 'notes' && <HomeworkAndNotesView user={user} mode="notes" classes={classes} />}
       {activeTab === 'exams' && <ExamTimetableView user={user} classes={classes} />}
+      {activeTab === 'messages' && <MessagesView user={user} />}
       {activeTab === 'notices' && <NoticeBoardView user={user} />}
       {activeTab === 'timetable' && <TimetableView user={user} classes={classes} />}
       {activeTab === 'calendar' && <SchoolCalendarView user={user} />}
