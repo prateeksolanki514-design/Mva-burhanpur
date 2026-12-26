@@ -1,6 +1,7 @@
 import {
   AuditLogItem,
   AuthUser,
+  CalendarDocumentItem,
   ChronosphereFeedbackItem,
   ClassItem,
   ClassSubjectAllocation,
@@ -76,7 +77,7 @@ interface StaticChunkUploadSession {
 }
 
 const staticChunkUploadSessions = new Map<string, StaticChunkUploadSession>();
-const STATIC_MAX_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024;
+const STATIC_MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024;
 const STATIC_CHUNK_BYTES = 8 * 1024 * 1024;
 
 interface InternalActivity {
@@ -148,6 +149,7 @@ interface PersistedOverlay {
   notices: NoticeItem[];
   exams: ExamItem[];
   events: EventItem[];
+  calendarDocuments: CalendarDocumentItem[];
   gallery: GalleryItem[];
   timetableAdded: TimetableRow[];
   editedTimetable: Record<number, Partial<TimetableRow>>;
@@ -1017,6 +1019,7 @@ function createInitialOverlay(): PersistedOverlay {
     notices,
     exams,
     events,
+    calendarDocuments: [],
     gallery,
     timetableAdded: [],
     editedTimetable: {},
@@ -1067,6 +1070,7 @@ function getState(): PersistedOverlay {
         if (!parsed.editedTimetable) parsed.editedTimetable = {};
         if (!Array.isArray(parsed.deletedTimetableIds)) parsed.deletedTimetableIds = [];
         if (!Array.isArray(parsed.performanceVideos)) parsed.performanceVideos = [];
+        if (!Array.isArray(parsed.calendarDocuments)) parsed.calendarDocuments = [];
         if (Array.isArray(parsed.users)) {
           parsed.users = parsed.users.filter((u) => (u.role as string) !== 'PARENT');
         }
@@ -4012,7 +4016,7 @@ export async function handleStaticPortalRequest(
     const mimeType = String(body.mimeType || 'application/octet-stream').trim();
     const expectedSize = Number(body.sizeBytes || 0);
     if (!fileName || expectedSize <= 0 || expectedSize > STATIC_MAX_UPLOAD_BYTES) {
-      return jsonResponse({ error: 'File size must be between 1 byte and 3 GB.' }, 400);
+      return jsonResponse({ error: 'File size must be between 1 byte and 4 GB.' }, 400);
     }
     const uploadId = `static_up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     staticChunkUploadSessions.set(uploadId, {
@@ -5016,6 +5020,59 @@ export async function handleStaticPortalRequest(
       }
     }
     state.exams = state.exams.filter((e) => !ids.has(e.id));
+    saveState(state);
+    return jsonResponse({ deleted: ids.size, deletedCount: ids.size, ok: true });
+  }
+
+  if (method === 'GET' && pathname === '/api/calendar-documents') {
+    return jsonResponse(state.calendarDocuments || []);
+  }
+  if (method === 'POST' && pathname === '/api/calendar-documents') {
+    const nowIso = new Date().toISOString();
+    const doc: CalendarDocumentItem = {
+      id: state.nextId++,
+      title: String(body.title || '').trim(),
+      academicYear: String(body.academicYear || '2026-2027').trim(),
+      category: body.category || 'Annual Calendar',
+      description: String(body.description || '').trim(),
+      fileName: String(body.fileName || 'calendar.pdf').trim(),
+      fileUrl: String(body.fileUrl || '').trim(),
+      fileSize: Math.max(0, Number(body.fileSize || 0) || 0),
+      fileMime: String(body.fileMime || '').trim(),
+      uploadedBy: currentUser.fullName,
+      uploadedById: currentUser.id,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (!doc.title || !doc.fileUrl) {
+      return jsonResponse({ error: 'Title and calendar file/link are required.' }, 400);
+    }
+    state.calendarDocuments.unshift(doc);
+    saveState(state);
+    return jsonResponse({ ok: true, id: doc.id, document: doc });
+  }
+  if (method === 'PUT' && /^\/api\/calendar-documents\/\d+$/.test(pathname)) {
+    const id = Number(pathname.split('/').pop());
+    const idx = state.calendarDocuments.findIndex((d) => d.id === id);
+    if (idx < 0) return jsonResponse({ error: 'Calendar document not found.' }, 404);
+    state.calendarDocuments[idx] = {
+      ...state.calendarDocuments[idx],
+      ...body,
+      id,
+      updatedAt: new Date().toISOString(),
+    };
+    saveState(state);
+    return jsonResponse({ ok: true, document: state.calendarDocuments[idx] });
+  }
+  if (method === 'DELETE' && /^\/api\/calendar-documents\/\d+$/.test(pathname)) {
+    const id = Number(pathname.split('/').pop());
+    state.calendarDocuments = state.calendarDocuments.filter((d) => d.id !== id);
+    saveState(state);
+    return jsonResponse({ ok: true });
+  }
+  if (method === 'POST' && pathname === '/api/calendar-documents/bulk-delete') {
+    const ids = new Set<number>(body.ids || []);
+    state.calendarDocuments = state.calendarDocuments.filter((d) => !ids.has(d.id));
     saveState(state);
     return jsonResponse({ deleted: ids.size, deletedCount: ids.size, ok: true });
   }

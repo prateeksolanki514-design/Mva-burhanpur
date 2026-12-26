@@ -28,7 +28,7 @@ function fileBadgeLabel(fileName: string): string {
 
 function FileTypeIcon({ name, mime }: { name: string; mime?: string }) {
   const lower = name.toLowerCase();
-  if (mime?.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif)$/.test(lower)) {
+  if (mime?.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|bmp|tif|tiff|heic|heif)$/.test(lower)) {
     return <ImageIcon className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />;
   }
   if (mime?.startsWith('video/') || /\.(mp4|webm|mov|mkv|avi)$/.test(lower)) {
@@ -46,8 +46,8 @@ export const LargeFileUploader: React.FC<LargeFileUploaderProps> = ({
   onChange,
   onUploadingChange,
   accept = ACCEPTED_PORTAL_FILE_TYPES,
-  label = 'Attach File (PDF, XLSX, DOCX, PPTX, ZIP, Images, Video — up to 3 GB)',
-  helperText = 'Supports PDF, Excel (.xlsx/.csv), Word, PowerPoint, Archives, Images & HD Video up to 3 GB.',
+  label = 'Attach File (PDF, ICS, XLSX, DOCX, PPTX, ZIP, Images, Video — up to 4 GB)',
+  helperText = 'Supports PDF, Excel (.xlsx/.csv), Word, PowerPoint, ICS/iCal, Archives, Images, Audio & HD Video up to 4 GB.',
   compact = false,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -193,7 +193,7 @@ export const LargeFileUploader: React.FC<LargeFileUploaderProps> = ({
               className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#1E3A8A] shrink-0"
             >
               <Paperclip className="w-3.5 h-3.5" />
-              <span>Select File (Max 3 GB)</span>
+              <span>Select File (Max 4 GB)</span>
             </button>
           </div>
         </div>

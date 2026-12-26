@@ -1,9 +1,9 @@
 import { apiFetch, resolveApiUrl } from './api';
 
-export const MAX_FILE_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB
+export const MAX_FILE_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024; // 4 GB
 
 export const ACCEPTED_PORTAL_FILE_TYPES =
-  '.pdf,.doc,.docx,.xls,.xlsx,.xlsm,.xlsb,.csv,.tsv,.ods,.odt,.odp,.ppt,.pptx,.txt,.md,.rtf,.json,.xml,.zip,.rar,.7z,.tar,.gz,.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.mov,.mkv,.avi,.mp3,.wav,.m4a,.aac,.ogg,.ipynb,.py,.c,.cpp,.java,.stl,.obj,.glb';
+  '.pdf,.doc,.docx,.xls,.xlsx,.xlsm,.xlsb,.csv,.tsv,.ods,.odt,.odp,.ppt,.pptx,.ics,.ical,.txt,.md,.rtf,.json,.xml,.zip,.rar,.7z,.tar,.gz,.jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif,.pages,.numbers,.key,.mp4,.webm,.mov,.mkv,.avi,.mp3,.wav,.m4a,.aac,.ogg,.ipynb,.py,.c,.cpp,.java,.stl,.obj,.glb';
 
 export interface UploadedFileResult {
   url: string;
@@ -115,7 +115,7 @@ export async function uploadLargeFile(
     throw new Error('Selected file is empty (0 bytes).');
   }
   if (file.size > MAX_FILE_UPLOAD_BYTES) {
-    throw new Error(`File "${file.name}" (${formatFileSize(file.size)}) exceeds the 3 GB upload limit.`);
+    throw new Error(`File "${file.name}" (${formatFileSize(file.size)}) exceeds the 4 GB upload limit.`);
   }
 
   const initRes = await apiFetch('/api/files/upload/init', {

@@ -6,8 +6,11 @@ import {
   CheckCheck,
   Clock,
   Download,
+  ExternalLink,
+  Eye,
   FileText,
   Image as ImageIcon,
+  Link2,
   Megaphone,
   MessageSquare,
   Pencil,
@@ -23,6 +26,7 @@ import {
 } from 'lucide-react';
 import {
   AuthUser,
+  CalendarDocumentItem,
   ClassItem,
   EventItem,
   ExamItem,
@@ -36,7 +40,13 @@ import {
   TimetableRow,
 } from '../types';
 import { apiFetch } from '../lib/api';
-import { downloadPortalAttachment, formatFileSize, isSafeFileHref, UploadedFileResult } from '../lib/fileUploadClient';
+import {
+  downloadPortalAttachment,
+  formatFileSize,
+  isSafeFileHref,
+  resolveAttachmentHref,
+  UploadedFileResult,
+} from '../lib/fileUploadClient';
 import { printStructuredReport } from '../lib/printDocuments';
 import { BulkActionBar } from './BulkActionBar';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -1474,14 +1484,112 @@ export const GalleryView: React.FC<{ user: AuthUser; allowManage?: boolean }> = 
   );
 };
 
+const CALENDAR_DOC_CATEGORIES: CalendarDocumentItem['category'][] = [
+  'Annual Calendar',
+  'Exam Calendar',
+  'Holiday List',
+  'Activity Calendar',
+  'PTM Schedule',
+  'Wing Calendar',
+  'Other',
+];
+
+function isValidHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function getCalendarDocKind(doc: CalendarDocumentItem): 'pdf' | 'image' | 'link' | 'other' {
+  const url = String(doc.fileUrl || '').trim();
+  const mime = String(doc.fileMime || '').toLowerCase();
+  const name = String(doc.fileName || '').toLowerCase();
+  if (mime === 'application/pdf' || name.endsWith('.pdf') || url.toLowerCase().split('?')[0].endsWith('.pdf')) {
+    return 'pdf';
+  }
+  if (
+    mime.startsWith('image/') ||
+    /\.(jpg|jpeg|png|webp|gif|bmp|tif|tiff|heic|heif)$/.test(name) ||
+    /\.(jpg|jpeg|png|webp|gif|bmp|tif|tiff|heic|heif)$/.test(url.toLowerCase().split('?')[0])
+  ) {
+    return 'image';
+  }
+  if (url && /^https?:\/\//i.test(url)) {
+    return 'link';
+  }
+  return 'other';
+}
+
+function getCalendarDocExtBadge(doc: CalendarDocumentItem): string {
+  const name = String(doc.fileName || '').trim();
+  if (name.includes('.')) {
+    return (name.split('.').pop() || 'FILE').toUpperCase().slice(0, 5);
+  }
+  const url = String(doc.fileUrl || '').trim();
+  const urlPath = url.split('?')[0];
+  if (urlPath.includes('.')) {
+    const ext = urlPath.split('.').pop() || '';
+    if (ext.length <= 5 && /^[a-z0-9]+$/i.test(ext)) return ext.toUpperCase();
+  }
+  if (/^https?:\/\//i.test(url)) return 'LINK';
+  if (String(doc.fileMime || '').includes('pdf')) return 'PDF';
+  return 'FILE';
+}
+
 export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolean }> = ({ user, allowManage = false }) => {
   const [events, setEvents] = useState<EventItem[]>([]);
+  const [calendarDocs, setCalendarDocs] = useState<CalendarDocumentItem[]>([]);
+
+  // Calendar document upload form
+  const [docTitle, setDocTitle] = useState('');
+  const [docYear, setDocYear] = useState('2026-2027');
+  const [docCategory, setDocCategory] = useState<CalendarDocumentItem['category']>('Annual Calendar');
+  const [docDescription, setDocDescription] = useState('');
+  const [docUploadMode, setDocUploadMode] = useState<'file' | 'link'>('file');
+  const [docUploadedFile, setDocUploadedFile] = useState<UploadedFileResult | null>(null);
+  const [docUploading, setDocUploading] = useState(false);
+  const [docExternalUrl, setDocExternalUrl] = useState('');
+  const [docExternalName, setDocExternalName] = useState('');
+  const [savingDoc, setSavingDoc] = useState(false);
+  const [docError, setDocError] = useState('');
+  const [docSuccess, setDocSuccess] = useState('');
+
+  // Document library filters & actions
+  const [docSearch, setDocSearch] = useState('');
+  const [docCategoryFilter, setDocCategoryFilter] = useState<'ALL' | CalendarDocumentItem['category']>('ALL');
+  const [selectedDocIds, setSelectedDocIds] = useState<number[]>([]);
+  const [docConfirmState, setDocConfirmState] = useState<{ mode: 'single' | 'bulk'; item?: CalendarDocumentItem } | null>(null);
+  const [deletingDocs, setDeletingDocs] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<CalendarDocumentItem | null>(null);
+  const [downloadingDocId, setDownloadingDocId] = useState<number | null>(null);
+  const [docActionErr, setDocActionErr] = useState('');
+
+  // Edit calendar document modal
+  const [editingDoc, setEditingDoc] = useState<CalendarDocumentItem | null>(null);
+  const [editDocTitle, setEditDocTitle] = useState('');
+  const [editDocYear, setEditDocYear] = useState('2026-2027');
+  const [editDocCategory, setEditDocCategory] = useState<CalendarDocumentItem['category']>('Annual Calendar');
+  const [editDocDescription, setEditDocDescription] = useState('');
+  const [editDocMode, setEditDocMode] = useState<'file' | 'link'>('file');
+  const [editDocFile, setEditDocFile] = useState<UploadedFileResult | null>(null);
+  const [editDocUploading, setEditDocUploading] = useState(false);
+  const [editDocUrl, setEditDocUrl] = useState('');
+  const [editDocExternalName, setEditDocExternalName] = useState('');
+  const [savingDocEdit, setSavingDocEdit] = useState(false);
+  const [editDocError, setEditDocError] = useState('');
+
+  // Scheduled events state
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<EventItem['category']>('School Event');
   const [date, setDate] = useState('2026-12-20');
   const [startTime, setStartTime] = useState('09:00 AM');
   const [location, setLocation] = useState('Main Campus');
   const [description, setDescription] = useState('');
+  const [eventAttachment, setEventAttachment] = useState<UploadedFileResult | null>(null);
+  const [eventUploading, setEventUploading] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [confirmState, setConfirmState] = useState<{ mode: 'single' | 'bulk'; item?: EventItem } | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -1493,28 +1601,286 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
   const [editStartTime, setEditStartTime] = useState('09:00 AM');
   const [editLocation, setEditLocation] = useState('Main Campus');
   const [editDescription, setEditDescription] = useState('');
+  const [editEventAttachment, setEditEventAttachment] = useState<UploadedFileResult | null>(null);
+  const [editEventUploading, setEditEventUploading] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const canManage =
     allowManage || user.role === 'ADMIN' || user.role === 'WING_HEAD' || user.role === 'TEACHER';
 
   const load = async () => {
-    const res = await apiFetch('/api/events');
-    if (res.ok) setEvents(await res.json());
+    const [evRes, docRes] = await Promise.all([apiFetch('/api/events'), apiFetch('/api/calendar-documents')]);
+    if (evRes.ok) setEvents(await evRes.json());
+    if (docRes.ok) setCalendarDocs(await docRes.json());
   };
   useEffect(() => {
     load();
   }, []);
 
+  const filteredDocs = useMemo(() => {
+    const q = docSearch.trim().toLowerCase();
+    return calendarDocs.filter((doc) => {
+      if (docCategoryFilter !== 'ALL' && doc.category !== docCategoryFilter) return false;
+      if (!q) return true;
+      return (
+        doc.title.toLowerCase().includes(q) ||
+        doc.academicYear.toLowerCase().includes(q) ||
+        doc.category.toLowerCase().includes(q) ||
+        doc.fileName.toLowerCase().includes(q) ||
+        doc.description.toLowerCase().includes(q) ||
+        doc.uploadedBy.toLowerCase().includes(q)
+      );
+    });
+  }, [calendarDocs, docSearch, docCategoryFilter]);
+
+  const publishCalendarDoc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDocError('');
+    setDocSuccess('');
+    if (!docTitle.trim()) {
+      setDocError('Please enter a title for the school calendar document.');
+      return;
+    }
+    if (docUploading) return;
+
+    let fileName = '';
+    let fileUrl = '';
+    let fileSize = 0;
+    let fileMime = '';
+
+    if (docUploadMode === 'file') {
+      if (!docUploadedFile) {
+        setDocError('Please upload a calendar file (PDF, Excel, Word, ICS, Image, Archive, or Video up to 4 GB).');
+        return;
+      }
+      fileName = docUploadedFile.fileName;
+      fileUrl = docUploadedFile.url;
+      fileSize = docUploadedFile.sizeBytes;
+      fileMime = docUploadedFile.mimeType;
+    } else {
+      const trimmedUrl = docExternalUrl.trim();
+      if (!trimmedUrl || !isValidHttpUrl(trimmedUrl)) {
+        setDocError('Please enter a valid web link starting with https:// or http://.');
+        return;
+      }
+      fileUrl = trimmedUrl;
+      fileName = docExternalName.trim() || trimmedUrl.split('/').pop()?.split('?')[0] || 'School Calendar Link';
+      fileMime = fileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : '';
+    }
+
+    setSavingDoc(true);
+    try {
+      const res = await apiFetch('/api/calendar-documents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: docTitle.trim(),
+          academicYear: docYear.trim() || '2026-2027',
+          category: docCategory,
+          description: docDescription.trim(),
+          fileName,
+          fileUrl,
+          fileSize,
+          fileMime,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDocError(data?.error || 'Could not save calendar document.');
+        return;
+      }
+      setDocTitle('');
+      setDocDescription('');
+      setDocUploadedFile(null);
+      setDocExternalUrl('');
+      setDocExternalName('');
+      setDocSuccess('School calendar document uploaded and published.');
+      await load();
+    } catch (err: any) {
+      setDocError(err?.message || 'Could not save calendar document.');
+    } finally {
+      setSavingDoc(false);
+    }
+  };
+
+  const openEditDoc = (doc: CalendarDocumentItem) => {
+    setEditingDoc(doc);
+    setEditDocTitle(doc.title);
+    setEditDocYear(doc.academicYear || '2026-2027');
+    setEditDocCategory(doc.category || 'Annual Calendar');
+    setEditDocDescription(doc.description || '');
+    setEditDocError('');
+    const isExternal = /^https?:\/\//i.test(String(doc.fileUrl || '').trim());
+    if (isExternal) {
+      setEditDocMode('link');
+      setEditDocUrl(doc.fileUrl);
+      setEditDocExternalName(doc.fileName);
+      setEditDocFile(null);
+    } else {
+      setEditDocMode('file');
+      setEditDocUrl('');
+      setEditDocExternalName('');
+      setEditDocFile(
+        doc.fileUrl
+          ? {
+              url: doc.fileUrl,
+              storedName: doc.fileUrl.split('/').pop() || '',
+              fileName: doc.fileName || 'calendar-document',
+              mimeType: doc.fileMime || 'application/octet-stream',
+              sizeBytes: doc.fileSize || 0,
+              mediaType: 'document',
+            }
+          : null
+      );
+    }
+  };
+
+  const saveEditDoc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDoc || editDocUploading) return;
+    setEditDocError('');
+    if (!editDocTitle.trim()) {
+      setEditDocError('Title is required.');
+      return;
+    }
+
+    let fileName = '';
+    let fileUrl = '';
+    let fileSize = 0;
+    let fileMime = '';
+
+    if (editDocMode === 'file') {
+      if (!editDocFile) {
+        setEditDocError('Please upload a file or switch to External Link.');
+        return;
+      }
+      fileName = editDocFile.fileName;
+      fileUrl = editDocFile.url;
+      fileSize = editDocFile.sizeBytes;
+      fileMime = editDocFile.mimeType;
+    } else {
+      const trimmedUrl = editDocUrl.trim();
+      if (!trimmedUrl || !isValidHttpUrl(trimmedUrl)) {
+        setEditDocError('Please enter a valid https:// or http:// link.');
+        return;
+      }
+      fileUrl = trimmedUrl;
+      fileName = editDocExternalName.trim() || trimmedUrl.split('/').pop()?.split('?')[0] || 'School Calendar Link';
+      fileMime = fileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : '';
+    }
+
+    setSavingDocEdit(true);
+    try {
+      const res = await apiFetch(`/api/calendar-documents/${editingDoc.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: editDocTitle.trim(),
+          academicYear: editDocYear.trim() || '2026-2027',
+          category: editDocCategory,
+          description: editDocDescription.trim(),
+          fileName,
+          fileUrl,
+          fileSize,
+          fileMime,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setEditDocError(data?.error || 'Could not update calendar document.');
+        return;
+      }
+      setEditingDoc(null);
+      await load();
+    } catch (err: any) {
+      setEditDocError(err?.message || 'Could not update calendar document.');
+    } finally {
+      setSavingDocEdit(false);
+    }
+  };
+
+  const toggleSelectDoc = (id: number) =>
+    setSelectedDocIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  const toggleSelectAllDocs = () =>
+    setSelectedDocIds((prev) =>
+      filteredDocs.length > 0 && prev.length === filteredDocs.length ? [] : filteredDocs.map((d) => d.id)
+    );
+
+  const executeDeleteDocs = async () => {
+    if (!docConfirmState) return;
+    setDeletingDocs(true);
+    setDocActionErr('');
+    try {
+      if (docConfirmState.mode === 'single' && docConfirmState.item) {
+        const res = await apiFetch(`/api/calendar-documents/${docConfirmState.item.id}`, { method: 'DELETE' });
+        if (res.ok) {
+          setSelectedDocIds((prev) => prev.filter((id) => id !== docConfirmState.item!.id));
+          setDocConfirmState(null);
+          if (previewDoc?.id === docConfirmState.item.id) setPreviewDoc(null);
+          await load();
+        } else {
+          const data = await res.json().catch(() => ({}));
+          setDocActionErr(data?.error || 'Failed to delete document.');
+        }
+      } else if (docConfirmState.mode === 'bulk' && selectedDocIds.length > 0) {
+        const res = await apiFetch('/api/calendar-documents/bulk-delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: selectedDocIds }),
+        });
+        if (res.ok) {
+          setSelectedDocIds([]);
+          setDocConfirmState(null);
+          await load();
+        } else {
+          const data = await res.json().catch(() => ({}));
+          setDocActionErr(data?.error || 'Failed to delete selected documents.');
+        }
+      }
+    } finally {
+      setDeletingDocs(false);
+    }
+  };
+
+  const handleDownloadCalendarDoc = async (doc: CalendarDocumentItem) => {
+    setDocActionErr('');
+    if (!isSafeFileHref(doc.fileUrl)) {
+      setDocActionErr('File link is unavailable.');
+      return;
+    }
+    setDownloadingDocId(doc.id);
+    try {
+      await downloadPortalAttachment(doc.fileUrl, doc.fileName || `${doc.title}.pdf`, doc.fileSize);
+    } catch (err: any) {
+      setDocActionErr(err?.message || 'Download failed.');
+    } finally {
+      setDownloadingDocId(null);
+    }
+  };
+
   const addEvent = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (eventUploading) return;
     await apiFetch('/api/admin/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, category, date, startTime, location, description }),
+      body: JSON.stringify({
+        title,
+        category,
+        date,
+        startTime,
+        location,
+        description,
+        attachmentName: eventAttachment?.fileName || '',
+        attachmentUrl: eventAttachment?.url || '',
+        attachmentSize: eventAttachment?.sizeBytes || 0,
+        attachmentMime: eventAttachment?.mimeType || '',
+      }),
     });
     setTitle('');
     setDescription('');
+    setEventAttachment(null);
     load();
   };
 
@@ -1526,11 +1892,23 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
     setEditStartTime(ev.startTime);
     setEditLocation(ev.location);
     setEditDescription(ev.description);
+    setEditEventAttachment(
+      ev.attachmentUrl && ev.attachmentName
+        ? {
+            url: ev.attachmentUrl,
+            storedName: ev.attachmentUrl.split('/').pop() || '',
+            fileName: ev.attachmentName,
+            mimeType: ev.attachmentMime || 'application/octet-stream',
+            sizeBytes: ev.attachmentSize || 0,
+            mediaType: 'document',
+          }
+        : null
+    );
   };
 
   const saveEditEvent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingEvent) return;
+    if (!editingEvent || editEventUploading) return;
     setSavingEdit(true);
     try {
       const res = await apiFetch(`/api/admin/events/${editingEvent.id}`, {
@@ -1543,6 +1921,10 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
           startTime: editStartTime,
           location: editLocation,
           description: editDescription,
+          attachmentName: editEventAttachment?.fileName || '',
+          attachmentUrl: editEventAttachment?.url || '',
+          attachmentSize: editEventAttachment?.sizeBytes || 0,
+          attachmentMime: editEventAttachment?.mimeType || '',
         }),
       });
       if (res.ok) {
@@ -1594,7 +1976,7 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">School Calendar</h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Exams, Parent–Teacher Meetings, holidays, competitions, and campus events
+            Official school calendar PDFs &amp; documents (up to 4 GB), exams, PTMs, holidays, and campus events
           </p>
         </div>
         <button
@@ -1603,7 +1985,7 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
             printStructuredReport(null, {
               title: 'Academic & School Event Calendar',
               badge: 'SCHOOL CALENDAR',
-              subtitle: `Scheduled Events: ${events.length}`,
+              subtitle: `Scheduled Events: ${events.length} · Calendar Documents: ${calendarDocs.length}`,
               tables: [
                 {
                   columns: [
@@ -1625,6 +2007,317 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
           <span>Print Calendar</span>
         </button>
       </div>
+
+      {/* Official School Calendar PDF & Document Library */}
+      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-5 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm sm:text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+              <FileText className="w-4 h-4 text-[#1E3A8A] dark:text-amber-400" />
+              <span>Official School Calendar PDFs &amp; Documents</span>
+            </h2>
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Upload, preview, and download academic calendars in PDF, Excel, Word, PowerPoint, ICS/iCal, Image, Archive, or Video format (up to 4 GB) — or attach a web link.
+            </p>
+          </div>
+          <span className="text-[11px] font-semibold font-mono text-slate-500 dark:text-slate-400 shrink-0">
+            {calendarDocs.length} {calendarDocs.length === 1 ? 'document' : 'documents'}
+          </span>
+        </div>
+
+        {canManage && (
+          <form
+            onSubmit={publishCalendarDoc}
+            className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-900/40 p-4 space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                <Upload className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-amber-400" />
+                <span>Upload School Calendar Document</span>
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocUploadMode('file');
+                    setDocError('');
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    docUploadMode === 'file'
+                      ? 'bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>Upload File (4 GB)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocUploadMode('link');
+                    setDocError('');
+                  }}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    docUploadMode === 'link'
+                      ? 'bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Link2 className="w-3 h-3" />
+                  <span>External Link</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <input
+                type="text"
+                required
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
+                placeholder="Calendar Title (e.g. Annual Academic Calendar 2026-27) *"
+                className="md:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+              />
+              <input
+                type="text"
+                value={docYear}
+                onChange={(e) => setDocYear(e.target.value)}
+                placeholder="Academic Year (e.g. 2026-2027)"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+              />
+              <select
+                value={docCategory}
+                onChange={(e) => setDocCategory(e.target.value as CalendarDocumentItem['category'])}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+              >
+                {CALENDAR_DOC_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <input
+              type="text"
+              value={docDescription}
+              onChange={(e) => setDocDescription(e.target.value)}
+              placeholder="Optional description or notes for parents, students & staff..."
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+            />
+
+            {docUploadMode === 'file' ? (
+              <LargeFileUploader
+                contextTag="calendar-documents"
+                value={docUploadedFile}
+                onChange={setDocUploadedFile}
+                onUploadingChange={setDocUploading}
+                label="Select or Drag & Drop School Calendar File (up to 4 GB)"
+                helperText="Supports PDF, ICS/iCal, Excel, Word, PowerPoint, Images, Archives, Audio & Video — max 4 GB."
+              />
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <input
+                  type="url"
+                  value={docExternalUrl}
+                  onChange={(e) => setDocExternalUrl(e.target.value)}
+                  placeholder="https://example.com/school-calendar-2026-27.pdf *"
+                  className="md:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                />
+                <input
+                  type="text"
+                  value={docExternalName}
+                  onChange={(e) => setDocExternalName(e.target.value)}
+                  placeholder="Display file name (optional)"
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                />
+              </div>
+            )}
+
+            {docError && <div className="text-[11px] font-medium text-rose-600 dark:text-rose-400">{docError}</div>}
+            {docSuccess && <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{docSuccess}</div>}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingDoc || docUploading}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-60"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{docUploading ? 'Uploading File...' : savingDoc ? 'Publishing...' : 'Publish Calendar Document'}</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Filter bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={docSearch}
+              onChange={(e) => setDocSearch(e.target.value)}
+              placeholder="Search calendars by title, year, file name, or uploader..."
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-3 py-2 text-xs"
+            />
+          </div>
+          <select
+            value={docCategoryFilter}
+            onChange={(e) => setDocCategoryFilter(e.target.value as 'ALL' | CalendarDocumentItem['category'])}
+            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs sm:w-48"
+          >
+            <option value="ALL">All Categories</option>
+            {CALENDAR_DOC_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {docActionErr && (
+          <div className="text-xs font-medium text-rose-600 dark:text-rose-400">{docActionErr}</div>
+        )}
+
+        {canManage && filteredDocs.length > 0 && (
+          <BulkActionBar
+            totalCount={filteredDocs.length}
+            selectedCount={selectedDocIds.length}
+            allSelected={filteredDocs.length > 0 && selectedDocIds.length === filteredDocs.length}
+            onToggleSelectAll={toggleSelectAllDocs}
+            onClearSelection={() => setSelectedDocIds([])}
+            onBulkDelete={() => setDocConfirmState({ mode: 'bulk' })}
+            itemLabel="calendar documents"
+          />
+        )}
+
+        {filteredDocs.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 py-8 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+            {calendarDocs.length === 0
+              ? 'No official school calendar documents have been uploaded yet.'
+              : 'No calendar documents match your current search or filter.'}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            {filteredDocs.map((doc) => {
+              const kind = getCalendarDocKind(doc);
+              const extBadge = getCalendarDocExtBadge(doc);
+              const isExternal = /^https?:\/\//i.test(String(doc.fileUrl || '').trim());
+              const safeHref = resolveAttachmentHref(doc.fileUrl, false);
+              const canPreview = isSafeFileHref(doc.fileUrl) && (kind === 'pdf' || kind === 'image');
+              const uploadDate = doc.createdAt ? new Date(doc.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+
+              return (
+                <div
+                  key={doc.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700/90 bg-slate-50/40 dark:bg-slate-900/40 p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      {canManage && (
+                        <input
+                          type="checkbox"
+                          checked={selectedDocIds.includes(doc.id)}
+                          onChange={() => toggleSelectDoc(doc.id)}
+                          aria-label={`Select calendar document ${doc.title}`}
+                          className="mt-1 rounded border-slate-300 dark:border-slate-600 accent-[#1E3A8A]"
+                        />
+                      )}
+                      <div
+                        className={`w-11 h-11 rounded-lg flex flex-col items-center justify-center shrink-0 border text-[10px] font-bold font-mono ${
+                          kind === 'pdf'
+                            ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900/70 text-rose-700 dark:text-rose-300'
+                            : kind === 'image'
+                              ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-900/70 text-sky-700 dark:text-sky-300'
+                              : 'bg-[#1E3A8A]/10 dark:bg-amber-400/15 border-[#1E3A8A]/20 dark:border-amber-400/30 text-[#1E3A8A] dark:text-amber-300'
+                        }`}
+                      >
+                        {kind === 'image' ? <ImageIcon className="w-3.5 h-3.5 mb-0.5" /> : kind === 'link' ? <Link2 className="w-3.5 h-3.5 mb-0.5" /> : <FileText className="w-3.5 h-3.5 mb-0.5" />}
+                        <span className="leading-none">{extBadge}</span>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          {doc.category} · {doc.academicYear}
+                        </div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug break-words">
+                          {doc.title}
+                        </h3>
+                        {doc.description && (
+                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 line-clamp-2">{doc.description}</p>
+                        )}
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="truncate max-w-[200px]" title={doc.fileName}>
+                            {doc.fileName || 'Attached Document'}
+                          </span>
+                          {doc.fileSize > 0 && <span className="font-mono">· {formatFileSize(doc.fileSize)}</span>}
+                          {doc.uploadedBy && <span>· {doc.uploadedBy}</span>}
+                          {uploadDate && <span>· {uploadDate}</span>}
+                        </div>
+                      </div>
+                    </div>
+
+                    {canManage && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditDoc(doc)}
+                          className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                          title="Edit Document"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDocConfirmState({ mode: 'single', item: doc })}
+                          className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-600"
+                          title="Delete Document"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                    {canPreview && (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewDoc(doc)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-800 dark:text-slate-100 hover:border-[#1E3A8A]"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Preview</span>
+                      </button>
+                    )}
+                    {isExternal && isSafeFileHref(doc.fileUrl) ? (
+                      <a
+                        href={safeHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-[11px] font-semibold"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Open Link</span>
+                      </a>
+                    ) : isSafeFileHref(doc.fileUrl) ? (
+                      <button
+                        type="button"
+                        disabled={downloadingDocId === doc.id}
+                        onClick={() => handleDownloadCalendarDoc(doc)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-[11px] font-semibold disabled:opacity-60"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{downloadingDocId === doc.id ? 'Downloading...' : 'Download'}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {canManage && (
         <form
@@ -1664,9 +2357,10 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-xs font-semibold"
+              disabled={eventUploading}
+              className="px-4 py-2 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-60"
             >
-              Save Event
+              {eventUploading ? 'Uploading...' : 'Save Event'}
             </button>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -1692,6 +2386,14 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
             />
           </div>
+          <LargeFileUploader
+            contextTag="calendar-events"
+            value={eventAttachment}
+            onChange={setEventAttachment}
+            onUploadingChange={setEventUploading}
+            compact
+            label="Optional Event Attachment (PDF, ICS, Image, Document, Video — up to 4 GB)"
+          />
         </form>
       )}
 
@@ -1739,6 +2441,12 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
                   </div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">{ev.title}</h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{ev.description}</p>
+                  <FileAttachmentPill
+                    name={ev.attachmentName}
+                    url={ev.attachmentUrl}
+                    size={ev.attachmentSize}
+                    mime={ev.attachmentMime}
+                  />
                 </div>
               </div>
               {canManage && (
@@ -1766,14 +2474,200 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
         )}
       </div>
 
+      {/* Inline PDF / Image Preview Modal */}
+      {previewDoc && isSafeFileHref(previewDoc.fileUrl) && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-3 sm:p-6">
+          <div className="w-full max-w-5xl h-[88vh] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] shadow-2xl flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {previewDoc.category} · {previewDoc.academicYear}
+                </div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">{previewDoc.title}</h3>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={resolveAttachmentHref(previewDoc.fileUrl, false)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:border-[#1E3A8A]"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Open in New Tab</span>
+                </a>
+                {!/^https?:\/\//i.test(String(previewDoc.fileUrl || '').trim()) && (
+                  <button
+                    type="button"
+                    disabled={downloadingDocId === previewDoc.id}
+                    onClick={() => handleDownloadCalendarDoc(previewDoc)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Download</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                  aria-label="Close preview"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-slate-100 dark:bg-slate-950 overflow-auto flex items-center justify-center">
+              {getCalendarDocKind(previewDoc) === 'image' ? (
+                <img
+                  src={resolveAttachmentHref(previewDoc.fileUrl, false)}
+                  alt={previewDoc.title}
+                  className="max-w-full max-h-full object-contain p-3"
+                />
+              ) : (
+                <iframe
+                  src={resolveAttachmentHref(previewDoc.fileUrl, false)}
+                  title={previewDoc.title}
+                  className="w-full h-full border-0 bg-white"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Calendar Document Modal */}
+      {editingDoc && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="text-base font-bold">Edit School Calendar Document</h3>
+              <button
+                type="button"
+                onClick={() => !savingDocEdit && !editDocUploading && setEditingDoc(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={saveEditDoc} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  value={editDocTitle}
+                  onChange={(e) => setEditDocTitle(e.target.value)}
+                  placeholder="Document Title *"
+                  className="sm:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                />
+                <input
+                  type="text"
+                  value={editDocYear}
+                  onChange={(e) => setEditDocYear(e.target.value)}
+                  placeholder="Academic Year"
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                />
+                <select
+                  value={editDocCategory}
+                  onChange={(e) => setEditDocCategory(e.target.value as CalendarDocumentItem['category'])}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                >
+                  {CALENDAR_DOC_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <textarea
+                rows={2}
+                value={editDocDescription}
+                onChange={(e) => setEditDocDescription(e.target.value)}
+                placeholder="Description or notes..."
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+              />
+              <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setEditDocMode('file')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold ${
+                    editDocMode === 'file'
+                      ? 'bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>Upload File</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditDocMode('link')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold ${
+                    editDocMode === 'link'
+                      ? 'bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Link2 className="w-3 h-3" />
+                  <span>External Link</span>
+                </button>
+              </div>
+              {editDocMode === 'file' ? (
+                <LargeFileUploader
+                  contextTag="calendar-documents"
+                  value={editDocFile}
+                  onChange={setEditDocFile}
+                  onUploadingChange={setEditDocUploading}
+                  compact
+                  label="Calendar File (up to 4 GB)"
+                />
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="url"
+                    value={editDocUrl}
+                    onChange={(e) => setEditDocUrl(e.target.value)}
+                    placeholder="https://example.com/calendar.pdf"
+                    className="sm:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={editDocExternalName}
+                    onChange={(e) => setEditDocExternalName(e.target.value)}
+                    placeholder="Display file name (optional)"
+                    className="sm:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
+                  />
+                </div>
+              )}
+              {editDocError && <div className="text-[11px] font-medium text-rose-600 dark:text-rose-400">{editDocError}</div>}
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingDoc(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingDocEdit || editDocUploading}
+                  className="px-4 py-2 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-60"
+                >
+                  {editDocUploading ? 'Uploading...' : savingDocEdit ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {editingEvent && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 shadow-xl space-y-4">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="text-base font-bold">Edit School Calendar Event</h3>
               <button
                 type="button"
-                onClick={() => !savingEdit && setEditingEvent(null)}
+                onClick={() => !savingEdit && !editEventUploading && setEditingEvent(null)}
                 className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="w-4 h-4" />
@@ -1829,6 +2723,14 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
                 placeholder="Event details..."
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
               />
+              <LargeFileUploader
+                contextTag="calendar-events"
+                value={editEventAttachment}
+                onChange={setEditEventAttachment}
+                onUploadingChange={setEditEventUploading}
+                compact
+                label="Optional Event Attachment (up to 4 GB)"
+              />
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
@@ -1839,16 +2741,30 @@ export const SchoolCalendarView: React.FC<{ user: AuthUser; allowManage?: boolea
                 </button>
                 <button
                   type="submit"
-                  disabled={savingEdit}
+                  disabled={savingEdit || editEventUploading}
                   className="px-4 py-2 rounded-lg bg-[#1E3A8A] dark:bg-amber-400 text-white dark:text-slate-950 text-xs font-semibold disabled:opacity-60"
                 >
-                  {savingEdit ? 'Saving...' : 'Save Changes'}
+                  {editEventUploading ? 'Uploading...' : savingEdit ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(docConfirmState)}
+        busy={deletingDocs}
+        title={
+          docConfirmState?.mode === 'bulk'
+            ? `Delete ${selectedDocIds.length} Calendar Documents?`
+            : `Delete "${docConfirmState?.item?.title}"?`
+        }
+        description="Selected calendar documents will be permanently removed from the School Calendar."
+        confirmLabel={docConfirmState?.mode === 'bulk' ? `Delete ${selectedDocIds.length} Documents` : 'Delete Document'}
+        onConfirm={executeDeleteDocs}
+        onCancel={() => !deletingDocs && setDocConfirmState(null)}
+      />
 
       <ConfirmDialog
         open={Boolean(confirmState)}

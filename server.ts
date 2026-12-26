@@ -6425,15 +6425,228 @@ app.post('/api/teacher/exams/bulk-delete', requireAuth, requireRoles('TEACHER', 
   res.json({ ok: true, deletedCount });
 });
 
+function sanitizeSafeFileUrl(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  if (/^\/api\/(files|media)\/[a-f0-9-]+\.[a-z0-9]{1,8}$/i.test(s)) return s;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function deleteUnreferencedUploadedFile(fileUrl: string): void {
+  const m = String(fileUrl || '').trim().match(/^\/api\/files\/([a-f0-9-]+\.[a-z0-9]{1,8})$/i);
+  if (!m) return;
+  const storedName = m[1];
+  const exactUrl = `/api/files/${storedName}`;
+  const stillUsed =
+    db.prepare('SELECT 1 FROM calendar_documents WHERE fileUrl = ? LIMIT 1').get(exactUrl) ||
+    db.prepare('SELECT 1 FROM events WHERE attachmentUrl = ? LIMIT 1').get(exactUrl) ||
+    db.prepare('SELECT 1 FROM homework WHERE attachmentUrl = ? LIMIT 1').get(exactUrl) ||
+    db.prepare('SELECT 1 FROM notes WHERE fileUrl = ? LIMIT 1').get(exactUrl) ||
+    db.prepare('SELECT 1 FROM notices WHERE attachmentUrl = ? LIMIT 1').get(exactUrl) ||
+    db.prepare('SELECT 1 FROM messages WHERE attachmentUrl = ? LIMIT 1').get(exactUrl) ||
+    db.prepare('SELECT 1 FROM performance_videos WHERE mediaUrl = ? LIMIT 1').get(exactUrl);
+  if (stillUsed) return;
+
+  const resolved = path.resolve(UPLOAD_DIR, storedName);
+  if (!resolved.startsWith(UPLOAD_DIR + path.sep)) return;
+  try {
+    if (fs.existsSync(resolved)) fs.unlinkSync(resolved);
+  } catch {
+    // ignore disk cleanup errors
+  }
+  db.prepare('DELETE FROM uploaded_files WHERE storedName = ?').run(storedName);
+}
+
+const ALLOWED_CALENDAR_DOC_CATEGORIES = new Set([
+  'Annual Calendar',
+  'Exam Calendar',
+  'Holiday List',
+  'Activity Calendar',
+  'PTM Schedule',
+  'Wing Calendar',
+  'Other',
+]);
+
+app.get('/api/calendar-documents', requireAuth, (_req, res) => {
+  res.json(db.prepare('SELECT * FROM calendar_documents ORDER BY createdAt DESC, id DESC').all());
+});
+
+app.post('/api/calendar-documents', requireAuth, requireRoles('ADMIN', 'WING_HEAD', 'TEACHER'), (req: AuthedRequest, res) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim();
+  const academicYear = String(b.academicYear || '2026-2027').trim().slice(0, 32) || '2026-2027';
+  const rawCategory = String(b.category || 'Annual Calendar').trim();
+  const category = ALLOWED_CALENDAR_DOC_CATEGORIES.has(rawCategory) ? rawCategory : 'Annual Calendar';
+  const description = String(b.description || '').trim().slice(0, 2000);
+  const fileUrl = sanitizeSafeFileUrl(b.fileUrl);
+  const fileName = String(b.fileName || '').trim().slice(0, 240);
+  const fileSize = Math.max(0, Number(b.fileSize || 0) || 0);
+  const fileMime = String(b.fileMime || '').trim().slice(0, 120);
+
+  if (!title) {
+    res.status(400).json({ error: 'Calendar document title is required.' });
+    return;
+  }
+  if (!fileUrl) {
+    res.status(400).json({ error: 'Upload a calendar file or enter a valid http/https link.' });
+    return;
+  }
+  if (fileSize > MAX_UPLOAD_BYTES) {
+    res.status(400).json({ error: 'Calendar file exceeds the 4 GB upload limit.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const safeDisplayName = fileName || (fileUrl.startsWith('/api/files/') ? fileUrl.split('/').pop() || 'calendar.pdf' : 'School Calendar Link');
+  const info = db
+    .prepare(
+      `INSERT INTO calendar_documents (
+        title, academicYear, category, description,
+        fileName, fileUrl, fileSize, fileMime,
+        uploadedBy, uploadedById, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      title.slice(0, 200),
+      academicYear,
+      category,
+      description,
+      safeDisplayName,
+      fileUrl,
+      fileSize,
+      fileMime,
+      req.user!.fullName,
+      req.user!.id,
+      nowIso,
+      nowIso
+    );
+  const created = db.prepare('SELECT * FROM calendar_documents WHERE id = ?').get(Number(info.lastInsertRowid));
+  logAudit(req.user!.username, req.user!.role, 'CALENDAR_DOC_UPLOADED', title, `Uploaded school calendar document "${safeDisplayName}" (${fileSize} bytes)`);
+  res.json({ ok: true, id: Number(info.lastInsertRowid), document: created });
+});
+
+app.put('/api/calendar-documents/:id', requireAuth, requireRoles('ADMIN', 'WING_HEAD', 'TEACHER'), (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM calendar_documents WHERE id = ?').get(id) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'Calendar document not found.' });
+    return;
+  }
+  const b = req.body || {};
+  const title = String(b.title ?? existing.title).trim();
+  if (!title) {
+    res.status(400).json({ error: 'Calendar document title is required.' });
+    return;
+  }
+  const academicYear = String(b.academicYear ?? existing.academicYear).trim().slice(0, 32) || '2026-2027';
+  const rawCategory = String(b.category ?? existing.category).trim();
+  const category = ALLOWED_CALENDAR_DOC_CATEGORIES.has(rawCategory) ? rawCategory : existing.category;
+  const description = String(b.description ?? existing.description).trim().slice(0, 2000);
+  const nextUrl = b.fileUrl !== undefined ? sanitizeSafeFileUrl(b.fileUrl) : existing.fileUrl;
+  if (!nextUrl) {
+    res.status(400).json({ error: 'Keep a valid uploaded calendar file or http/https link.' });
+    return;
+  }
+  const nextName = String(b.fileName ?? existing.fileName).trim().slice(0, 240);
+  const nextSize = b.fileSize !== undefined ? Math.max(0, Number(b.fileSize || 0) || 0) : Number(existing.fileSize || 0);
+  const nextMime = String(b.fileMime ?? existing.fileMime).trim().slice(0, 120);
+  if (nextSize > MAX_UPLOAD_BYTES) {
+    res.status(400).json({ error: 'Calendar file exceeds the 4 GB upload limit.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  db.prepare(
+    `UPDATE calendar_documents
+     SET title = ?, academicYear = ?, category = ?, description = ?,
+         fileName = ?, fileUrl = ?, fileSize = ?, fileMime = ?, updatedAt = ?
+     WHERE id = ?`
+  ).run(title.slice(0, 200), academicYear, category, description, nextName, nextUrl, nextSize, nextMime, nowIso, id);
+
+  if (existing.fileUrl && existing.fileUrl !== nextUrl) {
+    deleteUnreferencedUploadedFile(existing.fileUrl);
+  }
+  const updated = db.prepare('SELECT * FROM calendar_documents WHERE id = ?').get(id);
+  logAudit(req.user!.username, req.user!.role, 'CALENDAR_DOC_UPDATED', title, `Updated school calendar document #${id}`);
+  res.json({ ok: true, document: updated });
+});
+
+app.delete('/api/calendar-documents/:id', requireAuth, requireRoles('ADMIN', 'WING_HEAD', 'TEACHER'), (req: AuthedRequest, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, title, fileUrl FROM calendar_documents WHERE id = ?').get(id) as
+    | { id: number; title: string; fileUrl: string }
+    | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Calendar document not found.' });
+    return;
+  }
+  db.prepare('DELETE FROM calendar_documents WHERE id = ?').run(id);
+  if (existing.fileUrl) deleteUnreferencedUploadedFile(existing.fileUrl);
+  logAudit(req.user!.username, req.user!.role, 'CALENDAR_DOC_DELETED', existing.title, `Deleted school calendar document #${id}`);
+  res.json({ ok: true });
+});
+
+app.post('/api/calendar-documents/bulk-delete', requireAuth, requireRoles('ADMIN', 'WING_HEAD', 'TEACHER'), (req: AuthedRequest, res) => {
+  const ids = parseIdList(req.body?.ids);
+  if (!ids) {
+    res.status(400).json({ error: 'Select valid calendar documents to delete.' });
+    return;
+  }
+  const ph = ids.map(() => '?').join(',');
+  const rows = db.prepare(`SELECT id, fileUrl FROM calendar_documents WHERE id IN (${ph})`).all(...ids) as Array<{
+    id: number;
+    fileUrl: string;
+  }>;
+  const info = db.prepare(`DELETE FROM calendar_documents WHERE id IN (${ph})`).run(...ids);
+  for (const row of rows) {
+    if (row.fileUrl) deleteUnreferencedUploadedFile(row.fileUrl);
+  }
+  logAudit(req.user!.username, req.user!.role, 'CALENDAR_DOCS_BULK_DELETED', `${info.changes} docs`, `Bulk deleted ${info.changes} school calendar documents`);
+  res.json({ ok: true, deletedCount: info.changes });
+});
+
 app.get('/api/events', requireAuth, (_req, res) => {
   res.json(db.prepare('SELECT * FROM events ORDER BY date ASC').all());
 });
 
-app.post('/api/admin/events', requireAuth, requireRoles('ADMIN', 'WING_HEAD', 'TEACHER'), (req, res) => {
-  const { title, category, date, startTime, location, description } = req.body;
+app.post('/api/admin/events', requireAuth, requireRoles('ADMIN', 'WING_HEAD', 'TEACHER'), (req: AuthedRequest, res) => {
+  const b = req.body || {};
+  const cleanTitle = String(b.title || '').trim();
+  if (!cleanTitle) {
+    res.status(400).json({ error: 'Event title is required.' });
+    return;
+  }
+  const attachmentUrl = b.attachmentUrl ? sanitizeSafeFileUrl(b.attachmentUrl) : '';
+  const attachmentName = attachmentUrl ? String(b.attachmentName || '').trim().slice(0, 240) : '';
+  const attachmentSize = attachmentUrl ? Math.max(0, Number(b.attachmentSize || 0) || 0) : 0;
+  const attachmentMime = attachmentUrl ? String(b.attachmentMime || '').trim().slice(0, 120) : '';
+  if (attachmentSize > MAX_UPLOAD_BYTES) {
+    res.status(400).json({ error: 'Attachment exceeds the 4 GB upload limit.' });
+    return;
+  }
   const info = db
-    .prepare('INSERT INTO events (title, category, date, startTime, location, description) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(title, category || 'School Event', date, startTime || '09:00 AM', location || 'Main Campus', description || '');
+    .prepare(
+      `INSERT INTO events (title, category, date, startTime, location, description, attachmentName, attachmentUrl, attachmentSize, attachmentMime)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      cleanTitle,
+      String(b.category || 'School Event'),
+      String(b.date || ''),
+      String(b.startTime || '09:00 AM'),
+      String(b.location || 'Main Campus'),
+      String(b.description || ''),
+      attachmentName,
+      attachmentUrl,
+      attachmentSize,
+      attachmentMime
+    );
   res.json({ id: Number(info.lastInsertRowid), ok: true });
 });
 
@@ -6450,22 +6663,54 @@ app.put('/api/admin/events/:id', requireAuth, requireRoles('ADMIN', 'WING_HEAD',
     res.status(400).json({ error: 'Event title is required.' });
     return;
   }
-  db.prepare('UPDATE events SET title = ?, category = ?, date = ?, startTime = ?, location = ?, description = ? WHERE id = ?').run(
+  const nextAttUrl =
+    b.attachmentUrl !== undefined ? sanitizeSafeFileUrl(b.attachmentUrl) : String(existing.attachmentUrl || '');
+  const nextAttName = nextAttUrl
+    ? String(b.attachmentName !== undefined ? b.attachmentName : existing.attachmentName || '').trim().slice(0, 240)
+    : '';
+  const nextAttSize = nextAttUrl
+    ? Math.max(0, Number(b.attachmentSize !== undefined ? b.attachmentSize : existing.attachmentSize || 0) || 0)
+    : 0;
+  const nextAttMime = nextAttUrl
+    ? String(b.attachmentMime !== undefined ? b.attachmentMime : existing.attachmentMime || '').trim().slice(0, 120)
+    : '';
+  if (nextAttSize > MAX_UPLOAD_BYTES) {
+    res.status(400).json({ error: 'Attachment exceeds the 4 GB upload limit.' });
+    return;
+  }
+  db.prepare(
+    `UPDATE events
+     SET title = ?, category = ?, date = ?, startTime = ?, location = ?, description = ?,
+         attachmentName = ?, attachmentUrl = ?, attachmentSize = ?, attachmentMime = ?
+     WHERE id = ?`
+  ).run(
     cleanTitle,
     String(b.category ?? existing.category ?? 'School Event'),
     String(b.date ?? existing.date),
     String(b.startTime ?? existing.startTime ?? '09:00 AM'),
     String(b.location ?? existing.location ?? 'Main Campus'),
     String(b.description ?? existing.description ?? ''),
+    nextAttName,
+    nextAttUrl,
+    nextAttSize,
+    nextAttMime,
     id
   );
+  if (existing.attachmentUrl && existing.attachmentUrl !== nextAttUrl) {
+    deleteUnreferencedUploadedFile(existing.attachmentUrl);
+  }
   logAudit(req.user!.username, req.user!.role, 'EVENT_UPDATED', cleanTitle, `Updated school event #${id}`);
   res.json({ ok: true });
 });
 
 app.delete('/api/admin/events/:id', requireAuth, requireRoles('ADMIN', 'WING_HEAD', 'TEACHER'), (req: AuthedRequest, res) => {
-  db.prepare('DELETE FROM events WHERE id = ?').run(Number(req.params.id));
-  logAudit(req.user!.username, req.user!.role, 'EVENT_DELETED', `Event #${req.params.id}`, 'Deleted school calendar event');
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT id, attachmentUrl FROM events WHERE id = ?').get(id) as
+    | { id: number; attachmentUrl?: string }
+    | undefined;
+  db.prepare('DELETE FROM events WHERE id = ?').run(id);
+  if (existing?.attachmentUrl) deleteUnreferencedUploadedFile(existing.attachmentUrl);
+  logAudit(req.user!.username, req.user!.role, 'EVENT_DELETED', `Event #${id}`, 'Deleted school calendar event');
   res.json({ ok: true });
 });
 
@@ -6476,7 +6721,14 @@ app.post('/api/admin/events/bulk-delete', requireAuth, requireRoles('ADMIN', 'WI
     return;
   }
   const ph = ids.map(() => '?').join(',');
+  const rows = db.prepare(`SELECT id, attachmentUrl FROM events WHERE id IN (${ph})`).all(...ids) as Array<{
+    id: number;
+    attachmentUrl?: string;
+  }>;
   const info = db.prepare(`DELETE FROM events WHERE id IN (${ph})`).run(...ids);
+  for (const r of rows) {
+    if (r.attachmentUrl) deleteUnreferencedUploadedFile(r.attachmentUrl);
+  }
   logAudit(req.user!.username, req.user!.role, 'EVENTS_BULK_DELETED', `${info.changes} events`, `Bulk deleted ${info.changes} school events`);
   res.json({ ok: true, deletedCount: info.changes });
 });
@@ -7202,8 +7454,8 @@ app.post('/api/notifications/read-all', requireAuth, (req: AuthedRequest, res) =
   res.json({ ok: true });
 });
 
-// ---------- Large Chunked File Upload (Up to 3 GB) & Media Serving ----------
-const MAX_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB
+// ---------- Large Chunked File Upload (Up to 4 GB) & Media Serving ----------
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024; // 4 GB
 const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB per chunk
 
 const ALLOWED_DOCUMENT_AND_MEDIA_EXTS = new Set([
@@ -7221,6 +7473,11 @@ const ALLOWED_DOCUMENT_AND_MEDIA_EXTS = new Set([
   '.odp',
   '.ppt',
   '.pptx',
+  '.ics',
+  '.ical',
+  '.pages',
+  '.numbers',
+  '.key',
   '.txt',
   '.md',
   '.rtf',
@@ -7236,6 +7493,11 @@ const ALLOWED_DOCUMENT_AND_MEDIA_EXTS = new Set([
   '.png',
   '.webp',
   '.gif',
+  '.bmp',
+  '.tif',
+  '.tiff',
+  '.heic',
+  '.heif',
   '.mp4',
   '.webm',
   '.mov',
@@ -7315,6 +7577,13 @@ function resolveMimeFallback(ext: string, providedMime?: string): string {
     '.ods': 'application/vnd.oasis.opendocument.spreadsheet',
     '.odt': 'application/vnd.oasis.opendocument.text',
     '.odp': 'application/vnd.oasis.opendocument.presentation',
+    '.ics': 'text/calendar; charset=utf-8',
+    '.ical': 'text/calendar; charset=utf-8',
+    '.bmp': 'image/bmp',
+    '.tif': 'image/tiff',
+    '.tiff': 'image/tiff',
+    '.heic': 'image/heic',
+    '.heif': 'image/heif',
     '.jpg': 'image/jpeg',
     '.jpeg': 'image/jpeg',
     '.png': 'image/png',
@@ -7341,12 +7610,12 @@ app.post('/api/files/upload/init', requireAuth, (req: AuthedRequest, res) => {
   if (!ext || !ALLOWED_DOCUMENT_AND_MEDIA_EXTS.has(ext)) {
     res.status(400).json({
       error:
-        'Unsupported file type. Allowed formats include PDF, XLSX/XLS/CSV, DOC/DOCX, PPT/PPTX, ZIP/RAR/7Z, TXT, images, audio, and video.',
+        'Unsupported file type. Allowed formats include PDF, XLSX/XLS/CSV, DOC/DOCX, PPT/PPTX, ICS/iCal, ZIP/RAR/7Z, TXT, images, audio, and video.',
     });
     return;
   }
   if (!Number.isFinite(size) || size <= 0 || size > MAX_UPLOAD_BYTES) {
-    res.status(400).json({ error: 'File size must be between 1 byte and 3 GB.' });
+    res.status(400).json({ error: 'File size must be between 1 byte and 4 GB.' });
     return;
   }
 
@@ -7414,7 +7683,7 @@ app.put(
       return;
     }
     if (sess.receivedBytes + chunk.length > MAX_UPLOAD_BYTES || sess.receivedBytes + chunk.length > sess.expectedSize) {
-      res.status(400).json({ error: 'Upload exceeds declared size or 3 GB maximum limit.' });
+      res.status(400).json({ error: 'Upload exceeds declared size or 4 GB maximum limit.' });
       return;
     }
     if (!sess.tempPath.startsWith(UPLOAD_CHUNKS_DIR + path.sep)) {

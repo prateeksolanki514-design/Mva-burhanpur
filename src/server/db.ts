@@ -343,8 +343,29 @@ export function initSchema(): void {
       date TEXT NOT NULL,
       startTime TEXT NOT NULL,
       location TEXT NOT NULL,
-      description TEXT NOT NULL
+      description TEXT NOT NULL,
+      attachmentName TEXT NOT NULL DEFAULT '',
+      attachmentUrl TEXT NOT NULL DEFAULT '',
+      attachmentSize INTEGER NOT NULL DEFAULT 0,
+      attachmentMime TEXT NOT NULL DEFAULT ''
     );
+
+    CREATE TABLE IF NOT EXISTS calendar_documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      academicYear TEXT NOT NULL DEFAULT '2026-2027',
+      category TEXT NOT NULL DEFAULT 'Annual Calendar',
+      description TEXT NOT NULL DEFAULT '',
+      fileName TEXT NOT NULL DEFAULT '',
+      fileUrl TEXT NOT NULL DEFAULT '',
+      fileSize INTEGER NOT NULL DEFAULT 0,
+      fileMime TEXT NOT NULL DEFAULT '',
+      uploadedBy TEXT NOT NULL DEFAULT '',
+      uploadedById INTEGER,
+      createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_calendar_documents_year ON calendar_documents(academicYear);
 
     CREATE TABLE IF NOT EXISTS fees (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -576,6 +597,12 @@ export function initSchema(): void {
     ['attachmentMime', "TEXT NOT NULL DEFAULT ''"],
   ]);
   ensureCols('cloud_notes', [
+    ['attachmentName', "TEXT NOT NULL DEFAULT ''"],
+    ['attachmentUrl', "TEXT NOT NULL DEFAULT ''"],
+    ['attachmentSize', 'INTEGER NOT NULL DEFAULT 0'],
+    ['attachmentMime', "TEXT NOT NULL DEFAULT ''"],
+  ]);
+  ensureCols('events', [
     ['attachmentName', "TEXT NOT NULL DEFAULT ''"],
     ['attachmentUrl', "TEXT NOT NULL DEFAULT ''"],
     ['attachmentSize', 'INTEGER NOT NULL DEFAULT 0'],

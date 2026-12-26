@@ -328,6 +328,33 @@ export interface EventItem {
   startTime: string;
   location: string;
   description: string;
+  attachmentName?: string;
+  attachmentUrl?: string;
+  attachmentSize?: number;
+  attachmentMime?: string;
+}
+
+export interface CalendarDocumentItem {
+  id: number;
+  title: string;
+  academicYear: string;
+  category:
+    | 'Annual Calendar'
+    | 'Exam Calendar'
+    | 'Holiday List'
+    | 'Activity Calendar'
+    | 'PTM Schedule'
+    | 'Wing Calendar'
+    | 'Other';
+  description: string;
+  fileName: string;
+  fileUrl: string;
+  fileSize: number;
+  fileMime: string;
+  uploadedBy: string;
+  uploadedById?: number | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface FeeInvoice {
